@@ -70,5 +70,55 @@ inline bool isAvailable()
     return markerFile().existsAsFile();
 }
 
+namespace detail
+{
+    // The widget with this id anywhere in a parsed layout, or null. Children
+    // live under "widgets" and "tabs"; the root keeps its tabs under
+    // "content".
+    inline juce::DynamicObject* findWidget (const juce::var& node, const juce::String& id)
+    {
+        if (auto* object = node.getDynamicObject())
+        {
+            if (object->getProperty ("id").toString() == id)
+                return object;
+
+            for (auto* key : { "content", "widgets", "tabs" })
+                if (object->hasProperty (key))
+                    if (auto* found = findWidget (object->getProperty (key), id))
+                        return found;
+
+            return nullptr;
+        }
+
+        if (auto* array = node.getArray())
+            for (auto& child : *array)
+                if (auto* found = findWidget (child, id))
+                    return found;
+
+        return nullptr;
+    }
+}
+
+/** Hides the INSTALL modal in a parsed gui/_main.json and moves POWER OFF
+    into its slot, so an installed machine shows the RESET tab it always
+    did rather than one with a hole at the end of the row. Returns true if
+    the modal was found. Used by both GUI servers: the in-process one
+    (EmbeddedGuiServer) and the node one (OpenStageControlProcess), which
+    is what the uxlog build runs. */
+inline bool hideInSession (const juce::var& session, const juce::String& powerOffId)
+{
+    auto* install = detail::findWidget (session, guiWidgetId);
+
+    if (install == nullptr)
+        return false;
+
+    install->setProperty ("visible", false);
+
+    if (auto* powerOff = detail::findWidget (session, powerOffId))
+        powerOff->setProperty ("left", install->getProperty ("left"));
+
+    return true;
+}
+
 } // namespace installtodisk
 } // namespace formuls
