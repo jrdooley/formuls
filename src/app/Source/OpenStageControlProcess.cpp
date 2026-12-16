@@ -8,6 +8,8 @@
  */
 
 #include "OpenStageControlProcess.h"
+#include "InstallToDisk.h"
+#include "PowerOff.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -350,6 +352,36 @@ juce::Result OpenStageControlProcess::launch (const juce::File& newResourceRoot,
     //        --client-options framerate=25 hdpi=0
     // plus --read-only, so the served GUI cannot be edited while the app runs.
     auto state = guiDir.getChildFile ("_formuls-default.state");
+
+    // INSTALL belongs on the live USB stick only (InstallToDisk.h). node
+    // reads the layout itself, so the gate cannot be applied in memory as
+    // the in-process server does: write a gated copy and serve that. The
+    // shipped file is left alone -- /opt/formuls is not the app's to edit,
+    // and a copy in the temp folder is rebuilt from it at every start.
+    if (! installtodisk::isAvailable())
+    {
+        auto session = juce::JSON::parse (layout);
+
+        if (installtodisk::hideInSession (session, poweroff::guiWidgetId))
+        {
+            auto gated = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getChildFile ("formuls-gui").getChildFile ("_main.json");
+
+            if (gated.getParentDirectory().createDirectory().wasOk()
+                && gated.replaceWithText (juce::JSON::toString (session, true)))
+            {
+                layout = gated;
+                juce::Logger::writeToLog ("GUI: hiding " + juce::String (installtodisk::guiWidgetId)
+                                          + " -- not booted from the live USB stick; serving "
+                                          + gated.getFullPathName());
+            }
+            else
+            {
+                juce::Logger::writeToLog ("GUI: could not write " + gated.getFullPathName()
+                                          + " -- INSTALL stays visible, and does nothing here");
+            }
+        }
+    }
 
     juce::StringArray args { node.getFullPathName(),
                              oscDir.getFullPathName() };
