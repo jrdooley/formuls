@@ -108,6 +108,18 @@ public:
         its own to record. */
     std::function<void (bool)> onRecordRequested;
 
+    /** First address component that asks to install the system onto the
+        internal disk -- the RESET tab's INSTALL modal, shown only on the live
+        USB stick. The app's business, like /poweroff: the patch has no part
+        in it. */
+    static constexpr const char* installSelector = "installtodisk";
+
+    /** Called on the message thread when /installtodisk arrives, with true on
+        press and false on release. Both halves are passed on because the
+        button must be HELD (see InstallToDisk.h): the handler times the hold
+        and acts only on a long enough one. Null drops it with a log line. */
+    std::function<void (bool)> onInstallRequested;
+
     /** Pd receive symbol the translated messages are sent to. _main.pd has
         an [r formuls-osc-in] wired where [list trim] used to be. */
     static constexpr const char* receiverName = "formuls-osc-in";

@@ -187,6 +187,29 @@ void OscBridge::forward (const juce::OSCMessage& message)
         return;
     }
 
+    // /installtodisk wipes a disk and copies the system onto it -- the
+    // machine's business, never the patch's. Press and release are both
+    // passed on: the handler decides whether the hold was long enough.
+    if (selector == installSelector)
+    {
+        bool pressed = true;
+
+        if (message.size() > 0)
+        {
+            const auto& first = message[0];
+
+            if (first.isFloat32())    pressed = first.getFloat32() != 0.0f;
+            else if (first.isInt32()) pressed = first.getInt32() != 0;
+        }
+
+        if (onInstallRequested != nullptr)
+            onInstallRequested (pressed);
+        else
+            juce::Logger::writeToLog ("OSC bridge: ignoring /installtodisk -- no handler is set");
+
+        return;
+    }
+
     // /audiorecord is the app's business too: the patch does not know a file
     // is being written, and nothing in it would change if it did.
     if (selector == recordSelector)

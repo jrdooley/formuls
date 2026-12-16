@@ -178,6 +178,13 @@ juce::Result FormulsEngine::bootPd (int numOutputChannels, double sampleRate, co
             onPowerOffRequested();
     };
 
+    // And the INSTALL button, press and release both.
+    oscBridge.onInstallRequested = [this] (bool pressed)
+    {
+        if (onInstallRequested != nullptr)
+            onInstallRequested (pressed);
+    };
+
     // Same for the record button.
     oscBridge.onRecordRequested = [this] (bool shouldRecord)
     {

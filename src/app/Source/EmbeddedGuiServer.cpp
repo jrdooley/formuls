@@ -9,6 +9,7 @@
  */
 
 #include "EmbeddedGuiServer.h"
+#include "InstallToDisk.h"
 #include "PowerOff.h"
 #include "RecordingLocation.h"
 
@@ -76,6 +77,31 @@ namespace
         return false;
     }
 
+    // The widget with this id anywhere in the layout, or null. Same walk as
+    // hideWidget.
+    juce::DynamicObject* findWidget (const juce::var& node, const juce::String& id)
+    {
+        if (auto* object = node.getDynamicObject())
+        {
+            if (object->getProperty ("id").toString() == id)
+                return object;
+
+            for (auto* key : { "content", "widgets", "tabs" })
+                if (object->hasProperty (key))
+                    if (auto* found = findWidget (object->getProperty (key), id))
+                        return found;
+
+            return nullptr;
+        }
+
+        if (auto* array = node.getArray())
+            for (auto& child : *array)
+                if (auto* found = findWidget (child, id))
+                    return found;
+
+        return nullptr;
+    }
+
     juce::String contentTypeFor (const juce::File& f)
     {
         const auto ext = f.getFileExtension().toLowerCase();
@@ -137,6 +163,27 @@ juce::Result EmbeddedGuiServer::start (const juce::File& resourceRoot, int httpP
                                       + " -- " + poweroff::triggerFile().getParentDirectory()
                                                      .getFullPathName()
                                       + " does not exist, so nothing could act on it");
+    }
+
+    // INSTALL is for the live USB stick only -- see InstallToDisk.h. The
+    // layout puts it at the right-hand end of the bottom row with POWER OFF
+    // one slot to its left; when it is hidden, POWER OFF takes its slot, so
+    // an installed machine shows the same RESET tab it always did rather
+    // than one with a hole at the end of the row.
+    if (! installtodisk::isAvailable())
+    {
+        if (auto* install = findWidget (sessionJson, installtodisk::guiWidgetId))
+        {
+            install->setProperty ("visible", false);
+
+            if (auto* powerOff = findWidget (sessionJson, poweroff::guiWidgetId))
+                powerOff->setProperty ("left", install->getProperty ("left"));
+
+            juce::Logger::writeToLog ("GUI: hiding " + juce::String (installtodisk::guiWidgetId)
+                                      + " -- not booted from the live USB stick ("
+                                      + installtodisk::markerFile().getFullPathName()
+                                      + " does not exist)");
+        }
     }
 
     // The record button goes the same way, but on a flag rather than a probe

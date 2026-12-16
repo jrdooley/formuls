@@ -8,6 +8,7 @@
 #include "MainComponent.h"
 #include "FormulsLookAndFeel.h"
 #include "ResourceLocator.h"
+#include "InstallToDisk.h"
 #include "PowerOff.h"
 #include "RecordingLocation.h"
 
@@ -189,6 +190,20 @@ MainComponent::MainComponent()
         juce::Logger::writeToLog ("power off: not available ("
                                   + poweroff::triggerFile().getParentDirectory().getFullPathName()
                                   + " does not exist) -- leaving the request unwired");
+    }
+
+    // On the live USB stick the RESET tab also has INSTALL, which copies the
+    // system onto the internal disk so the stick can be pulled. Same shape as
+    // power off: the app creates a file and a root unit does the work
+    // (formuls-install.path in the formuls-embedded overlay). The installer
+    // writes one status line as it goes, and the app relays it to the modal,
+    // because the person pressing the button has no other screen to read.
+    // Off the stick nothing is wired and the GUI server hides the modal.
+    if (installtodisk::isAvailable())
+    {
+        engine.onInstallRequested = [this] (bool pressed) { handleInstallButton (pressed); };
+        installStatusPoll.startTimer (1000);
+        juce::Logger::writeToLog ("install: booted from the live USB stick -- INSTALL is available");
     }
 
     // The GUI's RESET tab can also start and stop a recording. On the
@@ -1078,6 +1093,80 @@ juce::File MainComponent::presetDirectory()
 {
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
                .getChildFile ("formuls").getChildFile ("presets");
+}
+
+void MainComponent::handleInstallButton (bool pressed)
+{
+    // The button erases the internal disk, so it acts on a HOLD, not a tap:
+    // time from press to release, and only a long enough hold counts. Acting
+    // on the release rather than on a timer during the hold means lifting the
+    // finger early always cancels, which is what a person expects of a
+    // "hold to ..." control.
+    if (pressed)
+    {
+        installPressedAt = juce::Time::getMillisecondCounter();
+        return;
+    }
+
+    if (installPressedAt == 0)
+        return;   // a release with no press we saw
+
+    const auto heldFor = juce::Time::getMillisecondCounter() - installPressedAt;
+    installPressedAt = 0;
+
+    if (installRequested)
+    {
+        juce::Logger::writeToLog ("install: already running -- ignoring the button");
+        return;
+    }
+
+    if (heldFor < (juce::uint32) installtodisk::holdMilliseconds)
+    {
+        sendOscToOsc (installtodisk::statusAddress,
+                      "Hold the button for "
+                          + juce::String (installtodisk::holdMilliseconds / 1000)
+                          + " seconds to install. Nothing has been changed.");
+        return;
+    }
+
+    const auto trigger = installtodisk::triggerFile();
+    const auto result = trigger.create();
+
+    if (result.wasOk())
+    {
+        installRequested = true;
+        juce::Logger::writeToLog ("install: requested via " + trigger.getFullPathName());
+        sendOscToOsc (installtodisk::statusAddress, "Starting the install...");
+    }
+    else
+    {
+        juce::Logger::writeToLog ("install: could NOT write " + trigger.getFullPathName()
+                                  + " (" + result.getErrorMessage().trim() + ")");
+        sendOscToOsc (installtodisk::statusAddress,
+                      "Could not start the install: " + result.getErrorMessage().trim());
+    }
+}
+
+void MainComponent::relayInstallStatus()
+{
+    const auto file = installtodisk::statusFile();
+
+    if (! file.existsAsFile())
+        return;
+
+    const auto status = file.loadFileAsString().trim();
+
+    if (status.isEmpty() || status == lastInstallStatus)
+        return;
+
+    lastInstallStatus = status;
+    juce::Logger::writeToLog ("install: " + status);
+    sendOscToOsc (installtodisk::statusAddress, status);
+
+    // A failed install can be tried again (another disk plugged in, say);
+    // one that is still going or has finished cannot.
+    if (status.startsWithIgnoreCase ("failed"))
+        installRequested = false;
 }
 
 void MainComponent::publishRecordingStateToGui()
