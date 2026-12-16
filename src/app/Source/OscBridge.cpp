@@ -72,12 +72,54 @@ void OscBridge::startDirect (pd::PdBase& pdToFeed)
     juce::Logger::writeToLog ("OSC bridge fed in-process (no udp)");
 }
 
+bool OscBridge::stampInstallHold (juce::OSCMessage& message)
+{
+    auto path = juce::StringArray::fromTokens (message.getAddressPattern().toString(), "/", "");
+    path.removeEmptyStrings();
+
+    if (path.isEmpty() || path[0] != installSelector)
+        return true;
+
+    bool pressed = true;
+
+    if (message.size() > 0)
+    {
+        const auto& first = message[0];
+
+        if (first.isFloat32())    pressed = first.getFloat32() != 0.0f;
+        else if (first.isInt32()) pressed = first.getInt32() != 0;
+    }
+
+    const auto now = juce::Time::getMillisecondCounter();
+
+    if (pressed)
+    {
+        installPressedAt = now == 0 ? 1 : now;   // 0 means "not pressed"
+        return false;
+    }
+
+    if (installPressedAt == 0)
+        return false;   // a release with no press we saw
+
+    const auto held = (juce::int32) (now - installPressedAt);
+    installPressedAt = 0;
+
+    message = juce::OSCMessage (juce::OSCAddressPattern ("/" + juce::String (installSelector) + "/held"),
+                                held);
+    return true;
+}
+
 void OscBridge::post (const juce::OSCMessage& message)
 {
     const juce::ScopedLock sl (postLock);
     if (! accepting)
         return;
-    posted.push_back (message);
+
+    auto stamped = message;
+    if (! stampInstallHold (stamped))
+        return;
+
+    posted.push_back (stamped);
     triggerAsyncUpdate();
 }
 
@@ -316,6 +358,23 @@ void OscBridge::forward (const juce::OSCMessage& message)
     // in-process path (EmbeddedGuiServer -> post()), which arrives here.
     if (interceptPowerOff (message))
         return;
+
+    // /installtodisk wipes a disk and copies the system onto it -- the
+    // machine's business, never the patch's. By now stampInstallHold() has
+    // turned the release into "/installtodisk/held <ms>" and swallowed the
+    // press; the handler decides whether the hold was long enough.
+    if (selector == installSelector)
+    {
+        if (path[1] == "held" && message.size() > 0 && message[0].isInt32())
+        {
+            if (onInstallHeld != nullptr)
+                onInstallHeld (message[0].getInt32());
+            else
+                juce::Logger::writeToLog ("OSC bridge: ignoring /installtodisk -- no handler is set");
+        }
+
+        return;
+    }
 
     // /audiorecord is the app's business too: the patch does not know a file
     // is being written, and nothing in it would change if it did.

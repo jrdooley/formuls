@@ -99,6 +99,12 @@ public:
         in that case -- see RecordingLocation.h. */
     std::function<void (bool)> onRecordRequested;
 
+    /** Called on the message thread when the GUI's INSTALL button is
+        released, with how long it was held (timed on arrival, see
+        OscBridge::onInstallHeld). Only wired on the live USB stick -- see
+        InstallToDisk.h. */
+    std::function<void (int heldMs)> onInstallHeld;
+
     /** The patch's global reset (_main.pd: [s resetglobal-in]). Its
         INIT_PARAMETER_SET subpatch pulses it 1 then 0, 5 s after loading, and
         the GUI's Global Reset does the same; every parameter goes back to its
