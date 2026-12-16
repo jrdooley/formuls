@@ -114,11 +114,16 @@ public:
         in it. */
     static constexpr const char* installSelector = "installtodisk";
 
-    /** Called on the message thread when /installtodisk arrives, with true on
-        press and false on release. Both halves are passed on because the
-        button must be HELD (see InstallToDisk.h): the handler times the hold
-        and acts only on a long enough one. Null drops it with a log line. */
-    std::function<void (bool)> onInstallRequested;
+    /** Called on the message thread when the INSTALL button is RELEASED,
+        with how long it was held in milliseconds. The button must be held
+        (see InstallToDisk.h), and the hold is timed where the press and the
+        release ARRIVE -- in post(), on the GUI server's thread -- not where
+        they are handled. The message thread can lag the GUI by seconds on a
+        busy machine (minutes under QEMU, measured 16 Dec 2026), and a press
+        and release that queue up behind other work come out back to back:
+        timed on the message thread, a 3.5 s hold read as 0. Null drops it
+        with a log line. */
+    std::function<void (int heldMs)> onInstallHeld;
 
     /** Pd receive symbol the translated messages are sent to. _main.pd has
         an [r formuls-osc-in] wired where [list trim] used to be. */
@@ -159,6 +164,13 @@ private:
     bool direct = false;
 
     juce::CriticalSection postLock;
+
+    // INSTALL hold timing, see onInstallHeld. Rewrites a release into
+    // "/installtodisk/held <ms>" and swallows the press; returns false when
+    // the message should be dropped. Guarded by postLock on the post() path;
+    // the UDP path runs on the message thread only.
+    bool stampInstallHold (juce::OSCMessage& message);
+    juce::uint32 installPressedAt = 0;
     std::vector<juce::OSCMessage> posted;
     bool accepting = false;   // under postLock
     pd::PdBase* pd = nullptr;

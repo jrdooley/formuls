@@ -201,7 +201,7 @@ MainComponent::MainComponent()
     // Off the stick nothing is wired and the GUI server hides the modal.
     if (installtodisk::isAvailable())
     {
-        engine.onInstallRequested = [this] (bool pressed) { handleInstallButton (pressed); };
+        engine.onInstallHeld = [this] (int heldMs) { handleInstallHold (heldMs); };
         installStatusPoll.startTimer (1000);
         juce::Logger::writeToLog ("install: booted from the live USB stick -- INSTALL is available");
     }
@@ -1095,24 +1095,14 @@ juce::File MainComponent::presetDirectory()
                .getChildFile ("formuls").getChildFile ("presets");
 }
 
-void MainComponent::handleInstallButton (bool pressed)
+void MainComponent::handleInstallHold (int heldMs)
 {
-    // The button erases the internal disk, so it acts on a HOLD, not a tap:
-    // time from press to release, and only a long enough hold counts. Acting
-    // on the release rather than on a timer during the hold means lifting the
-    // finger early always cancels, which is what a person expects of a
-    // "hold to ..." control.
-    if (pressed)
-    {
-        installPressedAt = juce::Time::getMillisecondCounter();
-        return;
-    }
-
-    if (installPressedAt == 0)
-        return;   // a release with no press we saw
-
-    const auto heldFor = juce::Time::getMillisecondCounter() - installPressedAt;
-    installPressedAt = 0;
+    // The button erases the internal disk, so it acts on a HOLD, not a tap,
+    // decided on the release: lifting the finger early always cancels, which
+    // is what a person expects of a "hold to ..." control. The hold was timed
+    // where the press and release arrived (OscBridge::stampInstallHold), not
+    // here, because this can run seconds after the finger moved.
+    juce::Logger::writeToLog ("install: button held for " + juce::String (heldMs) + " ms");
 
     if (installRequested)
     {
@@ -1120,7 +1110,7 @@ void MainComponent::handleInstallButton (bool pressed)
         return;
     }
 
-    if (heldFor < (juce::uint32) installtodisk::holdMilliseconds)
+    if (heldMs < installtodisk::holdMilliseconds)
     {
         sendOscToOsc (installtodisk::statusAddress,
                       "Hold the button for "

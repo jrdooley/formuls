@@ -179,14 +179,12 @@ private:
     // destroyed.
     juce::TimedCallback diskGuard { [this] { checkRecordingSpace(); } };
 
-    // INSTALL (live USB stick only, see InstallToDisk.h). When the button
-    // went down, 0 while it is up; whether an install has been asked for and
-    // not yet failed; and the last status line relayed to the GUI, so the
-    // poll only sends when it changes.
-    juce::uint32 installPressedAt = 0;
+    // INSTALL (live USB stick only, see InstallToDisk.h). Whether an install
+    // has been asked for and not yet failed, and the last status line relayed
+    // to the GUI, so the poll only sends when it changes.
     bool installRequested = false;
     juce::String lastInstallStatus;
-    void handleInstallButton (bool pressed);
+    void handleInstallHold (int heldMs);
     void relayInstallStatus();
     juce::TimedCallback installStatusPoll { [this] { relayInstallStatus(); } };
 
