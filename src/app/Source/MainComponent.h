@@ -179,6 +179,15 @@ private:
     // destroyed.
     juce::TimedCallback diskGuard { [this] { checkRecordingSpace(); } };
 
+    // INSTALL (live USB stick only, see InstallToDisk.h). Whether an install
+    // has been asked for and not yet failed, and the last status line relayed
+    // to the GUI, so the poll only sends when it changes.
+    bool installRequested = false;
+    juce::String lastInstallStatus;
+    void handleInstallHold (int heldMs);
+    void relayInstallStatus();
+    juce::TimedCallback installStatusPoll { [this] { relayInstallStatus(); } };
+
     FormulsEngine engine;
     OpenStageControlProcess openStageControl;
 
