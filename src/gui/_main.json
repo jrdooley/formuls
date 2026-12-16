@@ -20675,7 +20675,7 @@
                 "alphaFillOn": "auto",
                 "lineWidth": 5,
                 "padding": 0,
-                "css": "font-size: 65%;\nlabel {\n  word-break: normal;\n}",
+                "css": "font-size: 65%;\nlabel {\n  word-break: normal !important;\n}",
                 "vertical": false,
                 "wrap": true,
                 "value": "",
