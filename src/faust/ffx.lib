@@ -134,8 +134,10 @@ with{
   amosc = _ : fo.multiwave4(amw,amp) : *(0.5) : +(0.5);
 };
 //-----------SATURATION---------------//
-/* tanh waveshape distortion */
-saturation = _ <: _,(_ : *(1.57) : ma.tanh) : si.interpolate(sat)
+/* tanh waveshape distortion. Drive 2 (was 1.57) for more harmonics; the
+   wet path is scaled by 0.848 (-1.43 dB) so its level stays within about
+   0.7 dB of the old drive from quiet to full-scale input. */
+saturation = _ <: _,(_ : *(2) : ma.tanh : *(0.848)) : si.interpolate(sat)
 with{
   sat = hslider("saturation",0,0,1,0.01) : si.smoo;
 };

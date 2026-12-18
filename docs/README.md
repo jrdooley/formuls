@@ -401,6 +401,7 @@ What changed on `main` between 9 and 18 November 2026, and where each is written
 | when | change | commits | where documented |
 |---|---|---|---|
 | 18 Dec | **Pitchshift replaced.** `ef.transpose(1024,512)` never produced the target pitch: its two read heads were out of phase, which put partials on a 47 Hz grid at +12 (15–92 cents off, 8–17 % tremolo), the ring-modulation sound. Now a pitch-synchronous 4-head granular shifter locked to `oscfreq`: 0 cents on single notes, no tremolo, same attacks; chords and inharmonic FM improve less. CPU 6.2 → 17.5 ns/sample on a Mac; not yet measured on the N97 | branch `pitchshift-psync` | [`pitchshift/README.md`](pitchshift/README.md) |
+| 18 Dec | **Saturation drive 2 (was 1.57).** THD at full saturation rises by a third to two-thirds (13.0 → 17.3 % at full-scale input, 4.5 → 6.7 % at half); the wet path is scaled by 0.848 so loudness stays within ±0.7 dB of before across input levels | branch `saturation-drive-2` | the comment above `saturation` in `src/faust/ffx.lib` |
 
 ---
 
