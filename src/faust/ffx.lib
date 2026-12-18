@@ -196,10 +196,36 @@ bitcrush(x) = truncate(x) ;
 };
 
 //------------PITCHSHIFT------------//
-pitchshift = _ <: _,ef.transpose(1024,512,pit) : si.interpolate(mix)//
+/* Pitch-synchronous granular shifter. Four Hann-windowed read heads sweep a
+   delay line (like ef.transpose), but the grain length is a whole number of
+   periods of the synth's carrier, and the heads sit m periods apart, so they
+   always read the same point of the waveform and every crossfade is in phase.
+   ef.transpose(1024,512) crossfades two heads 1024 samples apart, which for
+   most input frequencies are out of phase: the output had no energy at the
+   target pitch and sidebands every |1-r|*SR/1024 Hz (47 Hz at +12) -- the
+   ring-modulation sound. Each head latches the grain length while its gain is
+   zero, so a new note never makes a head jump.
+   f0 is fsynth.lib's oscfreq: an identical hslider is one widget in Faust. */
+pitchshift = _ <: _,psync : si.interpolate(mix)
 with {
   pit = hslider("pitchshift",0,-24,24,0.1) : si.smoo;
   mix = hslider("pitchshiftmix",0,0,1,0.1) : si.smoo;
+  f0  = hslider("oscfreq",0.001,0.001,22050,0.001) : si.smoo;
+  NG = 4;                                         // read heads
+  GMIN = 512;                                     // shortest grain, samples: 512 keeps attacks as sharp as ef.transpose(1024,512); 1024 is cleaner on chords, softer on attacks
+  P  = ma.SR / max(f0, 20);                       // carrier period, samples
+  W  = NG * max(1, ceil(GMIN / (NG*P))) * P;      // grain: NG*m periods, >= GMIN samples
+  i  = 1 - pow(2, pit/12);                        // delay slope per sample
+  wrap(x) = x - floor(x);
+  ph = (+(i/W) : wrap) ~ _;
+  psync(x) = par(k, NG, head(k)) :> _
+  with {
+    head(k) = de.fdelay(16384, 1 + p*Wk, x) * (0.5 - 0.5*cos(2*ma.PI*p)) * 2/NG
+    with {
+      p  = wrap(ph + k/NG);
+      Wk = W : ba.sAndH((abs(p - p') > 0.5) | (1 - 1'));
+    };
+  };
 };
 
 //-------------DELAY---------------//
