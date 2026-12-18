@@ -1409,3 +1409,27 @@ Branch `fixes-0.3.5`, from `cd4db22`.
   both. Measured headless: the seconds reaching Faust, divided by the beat,
   are exactly the seven multiples at 120 and at 90 bpm, and a tempo change
   re-times a held value.
+
+## 18 December 2026 — pitchshift replaced
+
+Reported: shifting by n semitones didn't clearly sound like n semitones, and
+sidebands gave a ring-modulation effect.
+
+- **Cause, measured:** `ef.transpose(1024,512)` crossfades two read heads 1024
+  samples apart, which are out of phase for almost any input frequency. A
+  220 Hz sine shifted +12 came out at 407.5 and 454.5 Hz with nothing at 440.
+  Partials sit on a |1−r|·SR/1024 grid (47 Hz at +12): 15–92 cents error and
+  8–17 % tremolo.
+- **Fix:** a pitch-synchronous 4-head Hann granular shifter in `ffx.lib`. The
+  grain is a whole number of periods of `oscfreq`, read by re-declaring
+  fsynth.lib's identical slider (Faust merges them into one widget), so there
+  is no Pd or OSC change. Each head latches its grain length at zero gain, so
+  note changes don't click. Single notes: SAR +24..+42 dB (was −14..+3),
+  ≤ 0.1 cent, no tremolo, attacks unchanged.
+- **Evaluated and not adopted:** longer `ef.transpose` windows, plain granular
+  shifters, `ef.doppler_shift`, Juillerat et al.'s "Rollers" subband shifter,
+  and a subband phase-multiplication variant. The variant is best on chords
+  and inharmonic FM, but costs 15–35× the CPU and softens attacks.
+- **Open:** CPU on the N97 is unmeasured (6.2 → 17.5 ns/sample per instance on
+  a Mac). Chords, odd FM ratios and `oscsliderange` glides are not period-locked.
+- Write-up and harness: [`docs/pitchshift/`](../pitchshift/README.md).

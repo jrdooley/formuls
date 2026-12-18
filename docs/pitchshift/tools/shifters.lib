@@ -1,0 +1,102 @@
+import("stdfaust.lib");
+wrap(x) = x - floor(x);
+ratio(s) = pow(2, s/12);
+
+// A: current formuls
+cur(s) = ef.transpose(1024, 512, s);
+// B: same algorithm, 4x window
+longw(s) = ef.transpose(4096, 2048, s);
+
+// C: N-grain windowed delay-line shifter, Lagrange-3 reads.
+//    ngr==2 uses a sine (equal-power) window, ngr>=3 Hann (sums to ngr/2).
+gran(W, ngr, s, x) = par(k, ngr, tap(k)) :> _
+with {
+  i  = 1 - ratio(s);                          // delay slope per sample
+  ph = (+(i/W) : wrap) ~ _;
+  tap(k) = de.fdelaylti(3, 16384, 2 + p*W, x) * g
+  with {
+    p = wrap(ph + k/ngr);
+    g = ba.if(ngr == 2, sin(ma.PI*p), (0.5 - 0.5*cos(2*ma.PI*p)) * 2/ngr);
+  };
+};
+
+// D: pitch-synchronous grains: window is ngr * m whole periods of the known f0,
+//    so every tap reads the same point of the waveform -> crossfades are in phase.
+psync(f0, Wmin, ngr, s, x) = par(k, ngr, tap(k)) :> _
+with {
+  P  = ma.SR / max(f0, 20);
+  m  = max(1, ceil(Wmin / (ngr*P)));
+  W  = ngr * m * P;
+  i  = 1 - ratio(s);
+  ph = (+(i/W) : wrap) ~ _;
+  tap(k) = de.fdelaylti(3, 16384, 2 + p*W, x) * (0.5 - 0.5*cos(2*ma.PI*p)) * 2/ngr
+  with { p = wrap(ph + k/ngr); };
+};
+
+// D0: stdlib single-tap Doppler shifter (needs known f0, hard reset each period)
+dop(f0, s) = ef.doppler_shift(f0, ratio(s));
+
+// E: as D, but each tap latches its window length while its gain is zero
+//    (at its own wrap), so a change of f0 never makes a tap's read point jump.
+psyncL(f0, Wmin, ngr, s, x) = par(k, ngr, tap(k)) :> _
+with {
+  P  = ma.SR / max(f0, 20);
+  m  = max(1, ceil(Wmin / (ngr*P)));
+  W  = ngr * m * P;
+  i  = 1 - ratio(s);
+  ph = (+(i/W) : wrap) ~ _;
+  tap(k) = de.fdelaylti(3, 16384, 2 + p*Wk, x) * (0.5 - 0.5*cos(2*ma.PI*p)) * 2/ngr
+  with {
+    p  = wrap(ph + k/ngr);
+    wr = abs(p - p') > 0.5;                 // this tap just wrapped: gain is ~0
+    Wk = W : ba.sAndH(wr | (1 - 1')) ;      // latch at wrap (and at t=0)
+  };
+};
+// E: as D, but each tap latches its window length while its gain is zero
+//    (at its own wrap), so a change of f0 never makes a tap's read point jump.
+psyncLlin(f0, Wmin, ngr, s, x) = par(k, ngr, tap(k)) :> _
+with {
+  P  = ma.SR / max(f0, 20);
+  m  = max(1, ceil(Wmin / (ngr*P)));
+  W  = ngr * m * P;
+  i  = 1 - ratio(s);
+  ph = (+(i/W) : wrap) ~ _;
+  tap(k) = de.fdelay(16384, 1 + p*Wk, x) * (0.5 - 0.5*cos(2*ma.PI*p)) * 2/ngr
+  with {
+    p  = wrap(ph + k/ngr);
+    wr = abs(p - p') > 0.5;                 // this tap just wrapped: gain is ~0
+    Wk = W : ba.sAndH(wr | (1 - 1')) ;      // latch at wrap (and at t=0)
+  };
+};
+
+// F: subband shifters after Juillerat et al. 2008 ("Rollers"). Bank of NB
+//    log-spaced complex (analytic) band-passes: K cascaded complex one-poles,
+//    each band's output is approximately the analytic signal of that band.
+//    mode 0 = Rollers: shift each band by (r-1)*fc with a quadrature oscillator.
+//    mode 1 = phase multiplication: accumulate r * (per-sample phase step) and
+//             resynthesise |y| cos(psi), i.e. shift by (r-1)*f_inst per band.
+cbank(NB, K, mode, fmin, fmax, minbw, s, x) = cbankw(NB, K, mode, fmin, fmax, minbw, 1, s, x);
+cbankw(NB, K, mode, fmin, fmax, minbw, BWF, s, x) = par(b, NB, band(b)) :> *(gnorm)
+with {
+  r = ratio(s);
+  q = pow(fmax/fmin, 1/NB);
+  gnorm = 1;
+  band(b) = (x, 0) : seq(k, K, cp) : out
+  with {
+    fc  = fmin * pow(q, b + 0.5);
+    bw  = max(minbw, fc*(q - 1)*BWF);
+    w   = 2*ma.PI*fc/ma.SR;
+    rho = exp(0 - ma.PI*bw/ma.SR);
+    cw = cos(w); sw = sin(w);
+    cp(xr, xi) = f ~ (_,_)
+    with { f(yr, yi) = (1-rho)*xr + rho*(cw*yr - sw*yi), (1-rho)*xi + rho*(sw*yr + cw*yi); };
+    out(yr, yi) = ba.if(mode == 0, roll, pmul)
+    with {
+      th   = (+((r - 1)*fc/ma.SR) : wrap) ~ _;
+      roll = 2*(yr*cos(2*ma.PI*th) - yi*sin(2*ma.PI*th));
+      d    = atan2(yi*yr' - yr*yi', yr*yr' + yi*yi');
+      psi  = (+(r*d/(2*ma.PI)) : wrap) ~ _;
+      pmul = 2*sqrt(yr*yr + yi*yi)*cos(2*ma.PI*psi);
+    };
+  };
+};
