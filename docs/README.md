@@ -396,6 +396,12 @@ What changed on `main` between 9 and 18 November 2026, and where each is written
 | 21 Nov | Quantise acts after the automation (delay time, AM frequency, attack/decay/release; FM's quantiser gets equal bins); decay quantise reached Faust for the first time; attack/decay/release quantise to 0.125-4 beats at the master tempo | branch `fixes-0.3.5` | Pd comments in `f.util.oscformat.pd` and `f.util.oscinparse.pd`; [`ai-action-summary`](ai-action-summary/ai-action-summary.md) |
 | 21 Nov | STEP CLEAR is held + tap, one step; the three step buttons moved above FREQ SNAP; X/Y hold in the sequencer modal; menus kept inside it; reset-row layout; TEST TONE button removed; KEYS hidden; version 0.3.5 | branch `fixes-0.3.5` | [`step-locks/README.md`](step-locks/README.md), [`ai-action-summary`](ai-action-summary/ai-action-summary.md) |
 
+## 13. December 2026
+
+| when | change | commits | where documented |
+|---|---|---|---|
+| 18 Dec | **Pitchshift replaced.** `ef.transpose(1024,512)` never produced the target pitch: its two read heads were out of phase, which put partials on a 47 Hz grid at +12 (15–92 cents off, 8–17 % tremolo), the ring-modulation sound. Now a pitch-synchronous 4-head granular shifter locked to `oscfreq`: 0 cents on single notes, no tremolo, same attacks; chords and inharmonic FM improve less. CPU 6.2 → 17.5 ns/sample on a Mac; not yet measured on the N97 | branch `pitchshift-psync` | [`pitchshift/README.md`](pitchshift/README.md) |
+
 ---
 
 ## Open decisions and known-live findings

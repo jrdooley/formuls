@@ -1,0 +1,21 @@
+import("stdfaust.lib");
+// Test sources. sig: 0 saw, 1 inharmonic partials, 2 sine, 3 plucked saw melody (listening)
+f0  = hslider("freq", 220, 20, 2000, 0.01);
+sig = nentry("sig", 0, 0, 7, 1) : int;
+inh = (os.osc(f0) + 0.6*os.osc(f0*2.76) + 0.4*os.osc(f0*5.404)) * 0.5;
+// melody: 8 notes, 4 per second, exponential decay
+mel = os.sawtooth(fm) * env * 0.6 with {
+  rate = 4; ph = os.phasor(1, rate); idx = int(os.phasor(8, rate/8)) ;
+  semis = idx : ba.selectn(8,_) with { };
+  notes = waveform{0,3,7,10,12,7,3,-2};
+  fm = 220 * pow(2, (notes, idx : rdtable)/12);
+  env = exp(-ph*4) * min(1, ph*400);
+};
+// melodic f0 (used by the pitch-synchronous candidate when sig==3)
+melf0 = 220 * pow(2, (waveform{0,3,7,10,12,7,3,-2}, int(os.phasor(8, 0.5)) : rdtable)/12);
+stepf0 = 220 * pow(2, (waveform{0,7,3,12}, int(os.phasor(4, 1)) : rdtable)/12); // sustained notes, 4/s, hard steps
+src  = (os.sawtooth(f0)*0.5, inh, os.osc(f0)*0.5, mel, os.sawtooth(stepf0)*0.5, os.osc(stepf0)*0.5, chET, chJ) : ba.selectn(8, sig);
+chET = (os.sawtooth(220) + os.sawtooth(220*pow(2,4/12)) + os.sawtooth(220*pow(2,7/12)))*0.25; // equal-tempered major triad
+chJ  = (os.sawtooth(220) + os.sawtooth(275) + os.sawtooth(330))*0.25;                       // just 4:5:6 triad, period 1/55 s
+srcf0 = ba.if(sig == 3, melf0, ba.if((sig == 4) | (sig == 5), stepf0, ba.if(sig == 6, 220, ba.if(sig == 7, 55, f0))));
+semis = hslider("semis", 12, -24, 24, 0.1);
