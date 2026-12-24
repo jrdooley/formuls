@@ -428,6 +428,9 @@ address,views,types,direction,param,layer,instance,range,steps,decimals,in_state
 /bpmlabel,1,button,pd->gui,bpm,label,,"{""min"": 0, ""max"": 1}",,2,no,
 /bpmlfodepth,1,fader,both,bpm,lfodepth,,"{""min"": 0, ""max"": 1}",,2,yes,0
 /bpmlfofreq,1,fader,both,bpm,lfofreq,,"{""min"": 0, ""max"": 1}",,2,yes,0
+/bpmmod,1,matrix,both,bpm,mod,,"{""min"": 0, ""max"": 1}",,2,no,
+/bpmmoddepth,1,fader,both,bpm,moddepth,,"{""min"": -1, ""max"": 1}",,2,no,
+/bpmmodlabel,1,switch,pd->gui,bpmmod,label,,"{""min"": 0, ""max"": 1}",,2,no,
 /chaos1,2,input,both,,chaos,1,"{""min"": 0, ""max"": 1}",,2,yes,""""""
 /chaos2,2,input,both,,chaos,2,"{""min"": 0, ""max"": 1}",,2,yes,""""""
 /chaos3,2,input,both,,chaos,3,"{""min"": 0, ""max"": 1}",,2,yes,""""""
