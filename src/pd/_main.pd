@@ -440,12 +440,12 @@
 #X obj 77 93 route rollingfreezerfreeze rollingfreezerinput rollingfreezerrepeatersend;
 #X obj 259 139 f.seq.automater \$0 \$0-rollingfreezerrepeatersend 0;
 #X obj 407 162 s \$0-rollingfreezer-repeater-send;
-#X obj 638 654 i;
+#X obj 638 654 * 7;
 #X obj 638 675 s \$0-rollingfreezer-transpose;
 #X obj 719 452 s \$0-rollingfreezer-wet-level;
 #X obj 834 268 s \$0-rollingfreezer-dry-level;
 #X obj 468 483 / 6;
-#X obj 638 633 * 6;
+#X obj 638 633 - 0.5;
 #X obj 829 564 r resetglobal;
 #X msg 829 585 reset bang;
 #X obj 878 389 r resetglobal;
@@ -527,6 +527,9 @@
 #X obj 1150 215 r resetglobal;
 #X msg 1150 240 reset bang;
 #X text 1150 275 Chaos and LFO for repeater send and feedback \, and Global Reset for feedback. freeze-lfo carries every message the routes on the left do not match;
+#X obj 760 633 i;
+#X obj 760 654 + 3;
+#X text 800 633 The transpose readout (0..6) rounds the way the audio does (- 0.5 \, * 7 \, i in the other ROLLINGFREEZER subpatch) \, so a modulated slider shows the step that is playing;
 #X connect 0 0 3 0;
 #X connect 4 0 2 0;
 #X connect 5 0 6 0;
@@ -564,7 +567,9 @@
 #X connect 34 3 59 0;
 #X connect 35 0 33 0;
 #X connect 35 1 36 0;
-#X connect 37 0 38 0;
+#X connect 37 0 72 0;
+#X connect 72 0 73 0;
+#X connect 73 0 38 0;
 #X connect 41 0 15 0;
 #X connect 42 0 37 0;
 #X connect 43 0 44 0;
