@@ -22,6 +22,11 @@ branding:
 ./brand-osc.sh <open-stage-control-dir> <version>
 ```
 
+It also sets the browser tab's title to `formuls v0.3.0-beta`, in the three
+places that set it: a `<title>` in `index.html` for while the page loads, the
+default title in `index.js`, and the `setTitle` event in `callbacks.js`, which
+would append the session's file name.
+
 It matches on the header text rather than on a line number (the header is
 at line 40 in 1.31.0, but that moves whenever Open Stage Control is
 updated), and **fails the build** if the markup no longer matches, rather
