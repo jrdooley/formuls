@@ -427,7 +427,7 @@
 #X msg 596 336 chaos \$1;
 #X msg 707 152 chaos \$1;
 #X obj 498 580 f.util.lfoparse x \$0 rollingfreezertranspose;
-#X obj 607 406 f.util.lfoparse x \$0 rollingfreezerwetlevel;
+#X obj 607 406 f.util.lfoparse x \$0 rollingfreezerlevel;
 #X obj 720 217 f.util.lfoparse x \$0 rollingfreezerdrylevel;
 #X obj 839 139 s \$0-freeze-lfo;
 #X obj 498 557 r \$0-freeze-lfo;
@@ -457,7 +457,7 @@
 #X obj 835 105 s \$0-master-bus-fx;
 #X msg 994 220 reset 1;
 #X msg 878 410 reset 0;
-#X obj 35 410 route rollingfreezerwetlevelmod rollingfreezerwetlevelmoddepth rollingfreezertransposemod rollingfreezertransposemoddepth;
+#X obj 35 410 route rollingfreezerlevelmod rollingfreezerlevelmoddepth rollingfreezertransposemod rollingfreezertransposemoddepth;
 #N canvas 1174 500 315 366 MOD_PARSE 0;
 #X obj 35 37 inlet;
 #X obj 200 35 inlet;
@@ -1388,13 +1388,13 @@
 #X obj 474 337 s \$0-mixer-page-reset;
 #X obj 544 136 s to-o-s-c-interface;
 #X obj 474 73 t b b b b b b;
-#X msg 474 234 set rollingfreezerwetlevellfofreq;
-#X msg 491 208 set rollingfreezerwetlevellfodepth;
-#X msg 509 184 set rollingfreezerwetlevelchaos;
-#X msg 526 160 set rollingfreezerwetlevelmoddepth;
-#X obj 544 112 f.util.modclear rollingfreezerwetlevelmod;
+#X msg 474 234 set rollingfreezerlevellfofreq;
+#X msg 491 208 set rollingfreezerlevellfodepth;
+#X msg 509 184 set rollingfreezerlevelchaos;
+#X msg 526 160 set rollingfreezerlevelmoddepth;
+#X obj 544 112 f.util.modclear rollingfreezerlevelmod;
 #X obj 840 74 t b b b b;
-#X msg 495 262 set rollingfreezerwetlevel;
+#X msg 495 262 set rollingfreezerlevel;
 #X obj 742 391 t b b b b b b b;
 #X obj 827 439 s to-o-s-c-interface;
 #X obj 827 415 f.util.modclear digitaliseramountmod;
