@@ -201,8 +201,8 @@ both build scripts:
   pays alongside packing.
 
 Both build scripts also run `src/tools/brand-osc.sh` on the same unpacked package,
-so the shipped client's greeting header reads `formuls 0.3.0-beta` rather than
-`Open Stage Control v1.31.0`. Same contract as the perf patch: matched on the
+so the shipped client's greeting header reads `formuls 0.3.0-beta` and its browser
+tab `formuls v0.3.0-beta`, rather than `Open Stage Control v1.31.0`. Same contract as the perf patch: matched on the
 markup rather than a line number, a no-op on an already-branded tree, and a hard
 build failure if the header ever changes. Builds up to and including
 `formuls-0.3.0-beta.app` shipped unbranded — that script existed but nothing
