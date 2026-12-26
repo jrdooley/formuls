@@ -52,6 +52,8 @@
             file="../app/Source/ResourceLocator.h"/>
       <FILE id="shSL0" name="SafetyLimiter.h" compile="0" resource="0"
             file="../app/Source/SafetyLimiter.h"/>
+      <FILE id="shAT0" name="AudioThread.h" compile="0" resource="0"
+            file="../app/Source/AudioThread.h"/>
     </GROUP>
   </MAINGROUP>
   <MODULES>
