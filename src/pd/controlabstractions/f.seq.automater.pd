@@ -25,7 +25,7 @@
 #X obj 76 114 change;
 #X obj 121 93 r automateRecord;
 #X obj 76 251 outlet;
-#X obj 76 67 r master-gui-update-throttle;
+#X obj 76 67 r \$1-gui-throttle;
 #X obj 91 29 inlet;
 #X obj 158 31 inlet reset;
 #X connect 0 0 1 1;
@@ -158,7 +158,7 @@
 #N canvas 300 80 506 739 MOD_MIX 0;
 #X obj 20 20 inlet base;
 #X obj 20 695 outlet;
-#X obj 118 196 r master-param-update-throttle;
+#X obj 118 196 r \$1-param-throttle;
 #X obj 118 218 spigot 0;
 #X obj 118 240 t b b b;
 #N canvas 60 40 704 845 CHAOS___ 0;
@@ -695,7 +695,7 @@
 #X obj 264 448 r \$0-loop-trig;
 #X obj 207 592 r \$0-active;
 #X msg 207 613 active \$1;
-#X obj 71 642 f.seq.record \$0 6000;
+#X obj 71 642 f.seq.record \$0 6000 0 \$1;
 #X obj 162 546 spigot 0;
 #X obj 188 662 s \$0-to-spigot;
 #X obj 71 42 r \$0-record-on-off;

@@ -91,8 +91,11 @@ def timeline():
 def build_patch(path, events, until):
     p = ap_mod.Patch()
     load = p.obj(20, 20, "loadbang")
-    for x, name, ms in ((400, "master-param-update-throttle", 10),
-                        (600, "master-gui-update-throttle", 50)):
+    # The synth's own clocks, and the names used before they were staggered.
+    for x, name, ms in ((400, f"{ID}-param-throttle", 10),
+                        (600, f"{ID}-gui-throttle", 50),
+                        (800, "master-param-update-throttle", 10),
+                        (1000, "master-gui-update-throttle", 50)):
         m = p.obj(x, 50, f"metro {ms}")
         p.connect(load, 0, m, 0)
         p.connect(m, 0, p.obj(x, 80, f"s {name}"), 0)

@@ -184,7 +184,7 @@
 #X obj 40 130 outlet~;
 #X obj 240 60 switch~;
 #X obj 240 30 r \$0-fft-on;
-#X text 40 170 The switch is out here \, not on the FFT's own block~: Pd resets a block's phase when its own switch turns on \, which would lose the offset (\$1) that keeps the left and right FFTs in different audio callbacks. With overlap 4 Pd divides the offset by 4: 4096 is 1024 samples \, two 512-sample callbacks.;
+#X text 40 170 The switch is out here \, not on the FFT's own block~: Pd resets a block's phase when its own switch turns on \, which would lose the offset (\$1) that keeps the left and right FFTs in different audio callbacks. With overlap 4 Pd divides the offset by 4: 8192 is 2048 samples \, or 32 ticks. That also keeps this FFT 15 ticks clear of the one in f.audio.spectralpitchshift~ \, which runs every 32 ticks: at 4096 they ran in adjacent ticks \, in the same callback.;
 #X connect 0 0 1 0;
 #X connect 1 0 2 0;
 #X connect 4 0 3 0;
