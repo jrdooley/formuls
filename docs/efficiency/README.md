@@ -201,7 +201,7 @@ redirect to a file.
 
 Tooling to reproduce all of it is in `tools/`.
 
-## Synth workers in the Mac app (Dec 2026)
+## Synth workers in the Mac and Windows apps (Dec 2026)
 
 The Mac app computes the six synths on two worker threads
 (`src/faust/synth-workers.h`), on Macs with four or more physical cores. The
@@ -210,8 +210,13 @@ in the environment switches it off, another number changes the count. The
 plugins ship the same external but never start the workers: a host may unload
 a plugin while they run.
 
-The workers copy the audio thread's time constraint, and the app puts them in
-the audio device's workgroup (`joinSynthWorkersTo` in `FormulsEngine.cpp`).
+The Windows app does the same. Its workers register as "Pro Audio" with the
+system's multimedia scheduler, as JUCE's WASAPI thread does. CI checks on
+Windows that they leave the sound unchanged (`src/tools/synth-workers-probe.cpp`);
+how much load they take off has not been measured there.
+
+On the Mac, the workers copy the audio thread's time constraint, and the app
+puts them in the audio device's workgroup (`joinSynthWorkersTo` in `FormulsEngine.cpp`).
 
 Measure it by where it breaks, not by average time: macOS lowers the clock
 until the work just fits the deadline, so a light load hides the gain. Full

@@ -20,14 +20,16 @@
  *
  * Off by default. FORMULS_SYNTH_THREADS=<n> in the environment starts n
  * workers; without it the synth is computed in place, with no added latency.
- * The Mac app sets it for itself (FormulsEngine::start); the plugins do not.
+ * The Mac and Windows apps set it for themselves (FormulsEngine::start); the
+ * plugins do not.
  *
  * The Pd thread never waits on work nobody has started: it runs the block
  * itself. Workers take on the scheduling policy and priority of the thread
  * that feeds them (on macOS its time constraint), so real-time audio is not
- * left waiting on an ordinary thread.
+ * left waiting on an ordinary thread. On Windows they register as "Pro Audio"
+ * with the system's multimedia scheduler, as JUCE's WASAPI thread does.
  *
- * Included by build-linux.sh and build-macOS.sh into Faust's puredata.cpp, just after the
+ * The build scripts include it into Faust's puredata.cpp, just after the
  * generated class. Compile with
  * -Dmydsp=formuls_core -DSYNTH_WORKERS_CLASS=formuls: the first names the
  * generated class, the second the Pd object. (Not faust's -cn, which renames
@@ -46,18 +48,28 @@
 #include <thread>
 #include <vector>
 
-#include <pthread.h>
-#include <sched.h>
+#if defined(_WIN32)
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #include <avrt.h>
+ #pragma comment (lib, "avrt.lib")
+#else
+ #include <pthread.h>
+ #include <sched.h>
+#endif
 
 #if defined(__APPLE__)
  #include <dispatch/dispatch.h>
  #include <mach/mach.h>
  #include <mach/thread_policy.h>
-#else
+#elif ! defined(_WIN32)
  #include <semaphore.h>
 #endif
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(_M_X64)
+ #define SYNTH_WORKERS_X64 1
  #include <immintrin.h>
 #endif
 
@@ -66,10 +78,34 @@ namespace synth_workers
 
 inline void cpuRelax()
 {
-   #if defined(__x86_64__)
+   #if SYNTH_WORKERS_X64
     _mm_pause();
    #elif defined(__aarch64__)
     __asm__ __volatile__ ("yield");
+   #endif
+}
+
+// Lets another thread that is ready have this CPU.
+inline void yieldCpu()
+{
+   #if defined(_WIN32)
+    SwitchToThread();
+   #else
+    sched_yield();
+   #endif
+}
+
+// The process's own environment on Windows: a DLL has a separate C runtime,
+// and with it a separate getenv.
+inline int wantedThreads()
+{
+   #if defined(_WIN32)
+    char setting[16] = {};
+    const auto length = GetEnvironmentVariableA ("FORMULS_SYNTH_THREADS", setting, sizeof (setting));
+    return length > 0 && length < sizeof (setting) ? std::atoi (setting) : 0;
+   #else
+    const char* setting = std::getenv ("FORMULS_SYNTH_THREADS");
+    return setting != nullptr ? std::atoi (setting) : 0;
    #endif
 }
 
@@ -77,7 +113,7 @@ inline void cpuRelax()
 // denormals and costs many times more.
 inline void flushDenormals()
 {
-   #if defined(__x86_64__)
+   #if SYNTH_WORKERS_X64
     _mm_setcsr (_mm_getcsr() | 0x8040);
    #elif defined(__aarch64__)
     unsigned long long fpcr;
@@ -95,6 +131,12 @@ public:
     void wait() { dispatch_semaphore_wait (sem, DISPATCH_TIME_FOREVER); }
 private:
     dispatch_semaphore_t sem;
+   #elif defined(_WIN32)
+    Semaphore() : sem (CreateSemaphoreW (nullptr, 0, 0x7fffffff, nullptr)) {}
+    void post() { ReleaseSemaphore (sem, 1, nullptr); }
+    void wait() { WaitForSingleObject (sem, INFINITE); }
+private:
+    HANDLE sem;
    #else
     Semaphore() { sem_init (&sem, 0, 0); }
     void post() { sem_post (&sem); }
@@ -126,7 +168,7 @@ public:
         return *pool;
     }
 
-    int numThreads() const { return (int) workers.size(); }
+    int numThreads() const { return threadsStarted; }
 
     // Has every worker call fn (context), soon and once. See
     // formuls_synth_workers_call.
@@ -198,7 +240,7 @@ public:
                 // At equal real-time priority a yield lets the worker have
                 // this CPU, should there be no other for it.
                 if ((spins & 1023) == 0)
-                    sched_yield();
+                    yieldCpu();
             }
         }
 
@@ -208,11 +250,19 @@ public:
 private:
     Pool()
     {
-        const char* setting = std::getenv ("FORMULS_SYNTH_THREADS");
-        const int wanted = setting != nullptr ? std::atoi (setting) : 0;
+        const int wanted = wantedThreads();
 
         for (int i = 0; i < wanted && i < 16; ++i)
         {
+           #if defined(_WIN32)
+            const auto thread = CreateThread (nullptr, 0, [] (void* pool) -> DWORD
+                                              { static_cast<Pool*> (pool)->work(); return 0; }, this, 0, nullptr);
+
+            if (thread == nullptr)
+                break;
+
+            CloseHandle (thread);   // the thread runs on
+           #else
             pthread_t thread;
 
             if (pthread_create (&thread, nullptr, [] (void* pool) -> void*
@@ -223,6 +273,8 @@ private:
             pthread_setname_np (thread, ("formuls-synth" + std::to_string (i + 1)).c_str());
            #endif
             workers.push_back (thread);
+           #endif
+            ++threadsStarted;
         }
     }
 
@@ -252,6 +304,15 @@ private:
     {
        #if defined(__APPLE__)
         pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);
+       #elif defined(_WIN32)
+        // The task and priority of JUCE's WASAPI thread. Only the thread itself
+        // can ask, so this is done here and not in matchPriority.
+        DWORD task = 0;
+
+        if (const auto mmcss = AvSetMmThreadCharacteristicsW (L"Pro Audio", &task))
+            AvSetMmThreadPriority (mmcss, AVRT_PRIORITY_NORMAL);
+        else
+            SetThreadPriority (GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
        #endif
         flushDenormals();
         int visitsMade = 0;
@@ -301,6 +362,7 @@ private:
     // thread-id comparison, except when the audio thread is a new one.
     void matchPriority()
     {
+       #if ! defined(_WIN32)   // there each worker sees to itself, in work()
         const auto self = pthread_self();
 
         if (feederKnown.load (std::memory_order_relaxed)
@@ -333,17 +395,21 @@ private:
             for (auto& worker : workers)
                 pthread_setschedparam (worker, policy, &param);
        #endif
+       #endif
     }
 
     Job                    jobs[32];
-    std::vector<pthread_t> workers;
+    int                    threadsStarted = 0;
     std::atomic<int>       pending { 0 }, sleeping { 0 };
     Semaphore              wake;
     std::atomic<void (*) (void*)> visit { nullptr };
     std::atomic<void*>     visitContext { nullptr };
     std::atomic<int>       visitNumber { 0 };
+   #if ! defined(_WIN32)
+    std::vector<pthread_t> workers;
     std::atomic<pthread_t> feeder { pthread_t() };
     std::atomic<bool>      feederKnown { false };
+   #endif
 };
 
 /*  A Faust UI that gives the real UI a stand-in for every control. */
@@ -401,6 +467,7 @@ private:
 
 } // namespace synth_workers
 
+#if ! defined(_WIN32)
 // For the app, which finds it with dlsym once the patch has loaded formuls~:
 // each worker calls fn (context) on its own thread. The Mac app uses it to put
 // the workers in the audio device's workgroup, which only the thread itself can
@@ -410,6 +477,7 @@ void formuls_synth_workers_call (void (*fn) (void*), void* context)
 {
     synth_workers::Pool::get().callOnEach (fn, context);
 }
+#endif
 
 typedef mydsp SynthCore;   // the class Faust generated
 #undef mydsp

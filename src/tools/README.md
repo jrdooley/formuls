@@ -591,6 +591,30 @@ to bind a local port, so it does not run inside a sandbox that forbids that.
 
 
 
+## synth-workers-probe
+
+Checks the synth workers (`src/faust/synth-workers.h`) in a built app's patch.
+It plays the same six-synth passage with and without them and compares the
+two: they must be identical, one tick (64 samples) apart. If they line up
+without the shift, the workers never ran, and that is a failure too. CI runs it
+on Windows. It loads libpd at run time, so there is nothing to link:
+
+```bash
+clang++ -std=c++17 -O2 synth-workers-probe.cpp -o /tmp/probe
+APP=/path/to/formuls.app/Contents
+/tmp/probe render $APP/Frameworks/libpd.dylib $APP/Resources/pd 0 /tmp/off.raw
+/tmp/probe render $APP/Frameworks/libpd.dylib $APP/Resources/pd 2 /tmp/on.raw
+/tmp/probe compare /tmp/off.raw /tmp/on.raw
+```
+
+Each `render` takes about 14 seconds. It also prints how long the callbacks
+took and, on Windows, the priority each thread really got.
+
+## add-synth-workers.py
+
+Puts `synth-workers.h` into a copy of Faust's `puredata.cpp`, for
+`build-windows.bat`. The other build scripts do it with awk.
+
 ## limiter-probe
 
 Checks the guarantees `src/app/Source/SafetyLimiter.h` claims. It compiles that
