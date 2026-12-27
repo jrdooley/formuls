@@ -16,12 +16,13 @@ OscBridge::~OscBridge()
     stop();
 }
 
-juce::Result OscBridge::start (pd::PdBase& pdToFeed, int udpPort)
+juce::Result OscBridge::start (pd::PdBase& pdToFeed, const PdLock& lock, int udpPort)
 {
     if (listening)
         return juce::Result::ok();
 
     pd = &pdToFeed;
+    pdLock = &lock;
 
     if (! receiver.connect (udpPort))
     {
@@ -43,12 +44,13 @@ juce::Result OscBridge::start (pd::PdBase& pdToFeed, int udpPort)
     return juce::Result::ok();
 }
 
-void OscBridge::startDirect (pd::PdBase& pdToFeed)
+void OscBridge::startDirect (pd::PdBase& pdToFeed, const PdLock& lock)
 {
     if (listening)
         return;
 
     pd = &pdToFeed;
+    pdLock = &lock;
     direct = true;
     listening = true;
     messageCount = 0;
@@ -323,7 +325,9 @@ void OscBridge::forward (const juce::OSCMessage& message)
     // finishMessage -> libpd_message, which takes sys_lock() itself and then
     // runs pd_typedmess() on this thread. That is the whole point of the
     // exercise: this is the message thread, not the audio thread.
-    pd->finishMessage (receiverName, selector.toStdString());
+    const auto selectorString = selector.toStdString();
+    const PdLock::ScopedLockType sl (*pdLock);
+    pd->finishMessage (receiverName, selectorString);
     ++messageCount;
 }
 

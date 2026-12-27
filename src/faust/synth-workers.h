@@ -1,0 +1,472 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2014-2026 James Dooley (aka formuls)
+
+/*
+ * synth-workers.h -- runs each formuls~ on a worker thread.
+ *
+ * Pd computes its whole DSP graph on one thread, so six synths queue up behind
+ * each other on one core. This wraps the class Faust generates (formuls_core)
+ * in one that Pd's Faust wrapper uses in its place (formuls). At every tick it
+ *
+ *   1. collects the block it handed over one tick ago,
+ *   2. copies in the new input and the current control values,
+ *   3. hands the next block over, and returns.
+ *
+ * So the synths run at the same time as each other and as the rest of Pd, and
+ * come out one tick (64 samples, 1.3 ms at 48 kHz) late. Pd itself stays
+ * single-threaded: a worker only ever touches one formuls_core and that job's
+ * own buffers. Pd's messages write to stand-in control values ("shadows"),
+ * copied across in step 2, so a worker never sees one change mid-block.
+ *
+ * Off by default. FORMULS_SYNTH_THREADS=<n> in the environment starts n
+ * workers; without it the synth is computed in place, with no added latency.
+ *
+ * The Pd thread never waits on work nobody has started: it runs the block
+ * itself. Workers take on the scheduling policy and priority of the thread
+ * that feeds them (Linux), so real-time audio is not left waiting on an
+ * ordinary thread.
+ *
+ * Included by build-linux.sh into Faust's puredata.cpp, just after the
+ * generated class. Compile with
+ * -Dmydsp=formuls_core -DSYNTH_WORKERS_CLASS=formuls: the first names the
+ * generated class, the second the Pd object. (Not faust's -cn, which renames
+ * the Pd object too.)
+ */
+
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <pthread.h>
+#include <sched.h>
+
+#if defined(__APPLE__)
+ #include <dispatch/dispatch.h>
+#else
+ #include <semaphore.h>
+#endif
+
+#if defined(__x86_64__)
+ #include <immintrin.h>
+#endif
+
+namespace synth_workers
+{
+
+inline void cpuRelax()
+{
+   #if defined(__x86_64__)
+    _mm_pause();
+   #elif defined(__aarch64__)
+    __asm__ __volatile__ ("yield");
+   #endif
+}
+
+// Per thread, so every worker needs it: without it a decaying tail turns into
+// denormals and costs many times more.
+inline void flushDenormals()
+{
+   #if defined(__x86_64__)
+    _mm_setcsr (_mm_getcsr() | 0x8040);
+   #elif defined(__aarch64__)
+    unsigned long long fpcr;
+    __asm__ __volatile__ ("mrs %0, fpcr" : "=r" (fpcr));
+    __asm__ __volatile__ ("msr fpcr, %0" : : "r" (fpcr | (1ull << 24)));
+   #endif
+}
+
+class Semaphore
+{
+public:
+   #if defined(__APPLE__)
+    Semaphore() : sem (dispatch_semaphore_create (0)) {}
+    void post() { dispatch_semaphore_signal (sem); }
+    void wait() { dispatch_semaphore_wait (sem, DISPATCH_TIME_FOREVER); }
+private:
+    dispatch_semaphore_t sem;
+   #else
+    Semaphore() { sem_init (&sem, 0, 0); }
+    void post() { sem_post (&sem); }
+    void wait() { while (sem_wait (&sem) != 0) {} }   // EINTR: wait again
+private:
+    sem_t sem;
+   #endif
+};
+
+struct Job
+{
+    enum State { idle, queued, running, done };
+
+    std::atomic<int>    state { idle };
+    std::atomic<bool>   used { false };
+    dsp*                core = nullptr;
+    int                 frames = 0;
+    std::vector<float>  inData, outData;
+    std::vector<float*> in, out;
+};
+
+class Pool
+{
+public:
+    // Never destroyed: workers are still running when the process exits.
+    static Pool& get()
+    {
+        static Pool* pool = new Pool();
+        return *pool;
+    }
+
+    int numThreads() const { return (int) workers.size(); }
+
+    // Null when all slots are taken; the caller then computes in place.
+    Job* acquire (dsp* core)
+    {
+        for (auto& job : jobs)
+        {
+            bool expected = false;
+
+            if (job.used.compare_exchange_strong (expected, true))
+            {
+                job.core = core;
+                job.frames = 0;
+                return &job;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // The job must be idle (see finish).
+    void release (Job& job)
+    {
+        job.core = nullptr;
+        job.used.store (false);
+    }
+
+    void submit (Job& job)
+    {
+        matchPriority();
+        job.state.store (Job::queued, std::memory_order_release);
+        pending.fetch_add (1);
+
+        // Only wake a worker that is asleep; an awake one sees `pending`.
+        for (int n = sleeping.load(); n > 0;)
+        {
+            if (sleeping.compare_exchange_weak (n, n - 1))
+            {
+                wake.post();
+                break;
+            }
+        }
+    }
+
+    // Returns once the job is idle, running it here if no worker has begun.
+    void finish (Job& job)
+    {
+        if (job.state.load (std::memory_order_acquire) == Job::idle)
+            return;
+
+        if (! tryRun (job))
+        {
+            for (int spins = 1; job.state.load (std::memory_order_acquire) != Job::done; ++spins)
+            {
+                cpuRelax();
+
+                // At equal real-time priority a yield lets the worker have
+                // this CPU, should there be no other for it.
+                if ((spins & 1023) == 0)
+                    sched_yield();
+            }
+        }
+
+        job.state.store (Job::idle, std::memory_order_relaxed);
+    }
+
+private:
+    Pool()
+    {
+        const char* setting = std::getenv ("FORMULS_SYNTH_THREADS");
+        const int wanted = setting != nullptr ? std::atoi (setting) : 0;
+
+        for (int i = 0; i < wanted && i < 16; ++i)
+        {
+            pthread_t thread;
+
+            if (pthread_create (&thread, nullptr, [] (void* pool) -> void*
+                                { static_cast<Pool*> (pool)->work(); return nullptr; }, this) != 0)
+                break;
+
+           #if defined(__linux__)
+            pthread_setname_np (thread, ("formuls-synth" + std::to_string (i + 1)).c_str());
+           #endif
+            workers.push_back (thread);
+        }
+    }
+
+    bool tryRun (Job& job)
+    {
+        int expected = Job::queued;
+
+        if (! job.state.compare_exchange_strong (expected, Job::running, std::memory_order_acq_rel))
+            return false;
+
+        pending.fetch_sub (1);
+        job.core->compute (job.frames, job.in.data(), job.out.data());
+        job.state.store (Job::done, std::memory_order_release);
+        return true;
+    }
+
+    bool runAny()
+    {
+        for (auto& job : jobs)
+            if (job.state.load (std::memory_order_relaxed) == Job::queued && tryRun (job))
+                return true;
+
+        return false;
+    }
+
+    void work()
+    {
+       #if defined(__APPLE__)
+        pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);
+       #endif
+        flushDenormals();
+
+        for (;;)
+        {
+            if (runAny())
+                continue;
+
+            // The next synth usually hands over within microseconds, so look
+            // for a moment before paying for a sleep and a wake.
+            const auto giveUp = std::chrono::steady_clock::now() + std::chrono::microseconds (50);
+
+            while (pending.load() <= 0 && std::chrono::steady_clock::now() < giveUp)
+                for (int i = 0; i < 16; ++i)
+                    cpuRelax();
+
+            if (pending.load() > 0)
+                continue;
+
+            sleeping.fetch_add (1);
+
+            // Handed over between the look and the sleep: take the sleep back,
+            // unless a wake is already on its way, which has to be used up.
+            if (pending.load() > 0)
+            {
+                bool takenBack = false;
+
+                for (int n = sleeping.load(); n > 0 && ! takenBack;)
+                    takenBack = sleeping.compare_exchange_weak (n, n - 1);
+
+                if (takenBack)
+                    continue;
+            }
+
+            wake.wait();
+        }
+    }
+
+    // Gives the workers the feeding thread's policy and priority. Costs a
+    // thread-id comparison, except when the audio thread is a new one.
+    void matchPriority()
+    {
+       #if defined(__linux__)
+        const auto self = pthread_self();
+
+        if (feederKnown.load (std::memory_order_relaxed)
+            && pthread_equal (feeder.load (std::memory_order_relaxed), self))
+            return;
+
+        feeder.store (self);
+        feederKnown.store (true);
+
+        int policy = SCHED_OTHER;
+        sched_param param {};
+
+        if (pthread_getschedparam (self, &policy, &param) == 0)
+            for (auto& worker : workers)
+                pthread_setschedparam (worker, policy, &param);
+       #endif
+    }
+
+    Job                    jobs[32];
+    std::vector<pthread_t> workers;
+    std::atomic<int>       pending { 0 }, sleeping { 0 };
+    Semaphore              wake;
+   #if defined(__linux__)
+    std::atomic<pthread_t> feeder { pthread_t() };
+    std::atomic<bool>      feederKnown { false };
+   #endif
+};
+
+/*  A Faust UI that gives the real UI a stand-in for every control. */
+class ShadowUI : public UI
+{
+public:
+    struct Control { float shadow; float* real; bool isOutput; };
+
+    explicit ShadowUI (std::deque<Control>& c) : controls (c) {}
+
+    UI* target = nullptr;
+
+    void openTabBox (const char* l) override        { target->openTabBox (l); }
+    void openHorizontalBox (const char* l) override { target->openHorizontalBox (l); }
+    void openVerticalBox (const char* l) override   { target->openVerticalBox (l); }
+    void closeBox() override                        { target->closeBox(); }
+
+    void addButton (const char* l, float* z) override      { target->addButton (l, shadowOf (z, false)); }
+    void addCheckButton (const char* l, float* z) override { target->addCheckButton (l, shadowOf (z, false)); }
+
+    void addVerticalSlider (const char* l, float* z, float i, float lo, float hi, float s) override
+    { target->addVerticalSlider (l, shadowOf (z, false), i, lo, hi, s); }
+    void addHorizontalSlider (const char* l, float* z, float i, float lo, float hi, float s) override
+    { target->addHorizontalSlider (l, shadowOf (z, false), i, lo, hi, s); }
+    void addNumEntry (const char* l, float* z, float i, float lo, float hi, float s) override
+    { target->addNumEntry (l, shadowOf (z, false), i, lo, hi, s); }
+    void addHorizontalBargraph (const char* l, float* z, float lo, float hi) override
+    { target->addHorizontalBargraph (l, shadowOf (z, true), lo, hi); }
+    void addVerticalBargraph (const char* l, float* z, float lo, float hi) override
+    { target->addVerticalBargraph (l, shadowOf (z, true), lo, hi); }
+
+    void addSoundfile (const char* l, const char* f, Soundfile** z) override { target->addSoundfile (l, f, z); }
+
+    void declare (float* z, const char* key, const char* value) override
+    { target->declare (z != nullptr ? shadowOf (z, false) : nullptr, key, value); }
+
+private:
+    float* shadowOf (float* real, bool isOutput)
+    {
+        for (auto& c : controls)
+        {
+            if (c.real == real)
+            {
+                c.isOutput = c.isOutput || isOutput;
+                return &c.shadow;
+            }
+        }
+
+        controls.push_back ({ *real, real, isOutput });   // a deque: addresses stay put
+        return &controls.back().shadow;
+    }
+
+    std::deque<Control>& controls;
+};
+
+} // namespace synth_workers
+
+typedef mydsp SynthCore;   // the class Faust generated
+#undef mydsp
+#define mydsp SYNTH_WORKERS_CLASS
+
+/*  What Pd's Faust wrapper sees as the synth, from here on. */
+class mydsp : public dsp
+{
+public:
+    mydsp() : core (new SynthCore())
+    {
+        if (synth_workers::Pool::get().numThreads() > 0)
+            job = synth_workers::Pool::get().acquire (core);
+    }
+
+    ~mydsp() override
+    {
+        if (job != nullptr)
+        {
+            synth_workers::Pool::get().finish (*job);
+            synth_workers::Pool::get().release (*job);
+        }
+
+        delete core;
+    }
+
+    mydsp (const mydsp&) = delete;
+    mydsp& operator= (const mydsp&) = delete;
+
+    static void classInit (int rate)   { SynthCore::classInit (rate); }
+    void metadata (Meta* m) override   { core->metadata (m); }
+
+    int  getNumInputs() override       { return core->getNumInputs(); }
+    int  getNumOutputs() override      { return core->getNumOutputs(); }
+    int  getSampleRate() override      { return core->getSampleRate(); }
+    dsp* clone() override              { return new mydsp(); }
+
+    void buildUserInterface (UI* ui) override
+    {
+        settle();
+        synth_workers::ShadowUI shadow (controls);
+        shadow.target = ui;
+        core->buildUserInterface (&shadow);
+    }
+
+    void init (int rate) override                     { settle(); core->init (rate); pullControls(); }
+    void instanceInit (int rate) override             { settle(); core->instanceInit (rate); pullControls(); }
+    void instanceConstants (int rate) override        { settle(); core->instanceConstants (rate); }
+    void instanceResetUserInterface() override        { settle(); core->instanceResetUserInterface(); pullControls(); }
+    void instanceClear() override                     { settle(); core->instanceClear(); }
+
+    void compute (int frames, float** in, float** out) override
+    {
+        if (job == nullptr)
+        {
+            pushControls();
+            core->compute (frames, in, out);
+            pullOutputs();
+            return;
+        }
+
+        settle();
+        pullOutputs();
+
+        if (job->frames != frames)
+            resize (frames);
+
+        const auto bytes = (size_t) frames * sizeof (float);
+
+        for (size_t i = 0; i < job->in.size(); ++i)
+            std::memcpy (job->in[i], in[i], bytes);
+
+        for (size_t i = 0; i < job->out.size(); ++i)
+            std::memcpy (out[i], job->out[i], bytes);
+
+        pushControls();
+        synth_workers::Pool::get().submit (*job);
+    }
+
+private:
+    void settle()
+    {
+        if (job != nullptr)
+            synth_workers::Pool::get().finish (*job);
+    }
+
+    // First block, or a new block size: starts from one block of silence.
+    void resize (int frames)
+    {
+        const auto n = (size_t) frames;
+        job->in.resize ((size_t) core->getNumInputs());
+        job->out.resize ((size_t) core->getNumOutputs());
+        job->inData.assign (n * job->in.size(), 0.0f);
+        job->outData.assign (n * job->out.size(), 0.0f);
+
+        for (size_t i = 0; i < job->in.size(); ++i)   job->in[i]  = job->inData.data() + i * n;
+        for (size_t i = 0; i < job->out.size(); ++i)  job->out[i] = job->outData.data() + i * n;
+
+        job->frames = frames;
+    }
+
+    void pushControls() { for (auto& c : controls) if (! c.isOutput) *c.real = c.shadow; }
+    void pullOutputs()  { for (auto& c : controls) if (c.isOutput)   c.shadow = *c.real; }
+    void pullControls() { for (auto& c : controls)                   c.shadow = *c.real; }
+
+    dsp* core;
+    synth_workers::Job* job = nullptr;
+    std::deque<synth_workers::ShadowUI::Control> controls;
+};

@@ -74,7 +74,7 @@ for i in range(len(PARAMS)):
 fflag = obj(560, 120, "f")
 link(dirty_set, 0, fflag, 1)
 
-tick  = obj(720,  20, "r master-gui-update-throttle")
+tick  = obj(720,  20, "r gui-throttle-\\$1")
 tbb   = obj(720,  50, "t b b")
 link(tick, 0, tbb, 0)
 link(tbb, 1, fflag, 0)                        # right outlet fires first: read

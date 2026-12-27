@@ -36,7 +36,8 @@ control rate (bit-exact); `sin(pi*x)` and `tanh(100*sin(pi*x))` are tables in
 Each 100 Hz tick previously ran ~10 message dispatches per automater —
 `r master-param-update-throttle` → message box → `t a` → `spigot` → outlet →
 23-selector `route` → `s $0-…` → `r $0-…`. The three consumers now bind the
-global symbols directly.
+global symbols directly. (Since Dec 2026 each synth has its own clock instead:
+see "Staggered clocks" in [automater-modulation.md](automater-modulation.md).)
 
 **3. `pd:` the automater LFO runs at control rate.**
 It generated its waveform with `osc~` and read it with `snapshot~` on a throttle
