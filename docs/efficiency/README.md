@@ -200,3 +200,92 @@ piping Pd's console into `head` kills it with SIGPIPE partway through loading, s
 redirect to a file.
 
 Tooling to reproduce all of it is in `tools/`.
+
+## Synth workers in the apps and plugins (Dec 2026)
+
+Pd computes its whole graph on one thread. The six synths are the largest part
+of it, so they now run on two worker threads (`src/faust/synth-workers.h`,
+whose header comment explains the mechanism). They come out 64 samples (1.3 ms
+at 48 kHz) later and are otherwise identical, sample for sample. The rest of
+the patch stays on Pd's thread. A third worker adds nothing (table below).
+
+| where | on by default | how the workers get real-time priority |
+|---|---|---|
+| Mac app | with 4 or more physical cores | the audio thread's time constraint, and the device's workgroup |
+| Windows app | with 4 or more physical cores | "Pro Audio" in Windows' multimedia scheduler (MMCSS), as JUCE's WASAPI thread |
+| Linux app | no; formuls-embedded sets it to 2 | the audio thread's policy and priority (`AudioThread.h`) |
+| plugins | with 4 or more physical cores | as above for each system; the host's workgroup for AU only, since JUCE does not pass it on for VST3 |
+
+`FORMULS_SYNTH_THREADS=<n>` in the environment sets the number everywhere, and
+`0` switches the workers off, delay included.
+
+**Plugins.** The environment belongs to the host, so the plugins start the
+workers with a call (`FormulsEngine::startHosted`). They add the 64 samples to
+the latency they report: 192 samples in all. The workers end when the patch
+closes, so none is left running when the host unloads the plugin.
+
+**Windows can grant the priority and not give it.** The first thread to ask
+for "Pro Audio" after Windows has started also starts its scheduler. A second
+one asking at that moment can get -1 for a handle, no error, and ordinary
+priority for good. With two threads asking together it happened on 6 of 19
+fresh Windows machines on GitHub; asking one at a time, on 0 of 9. So the
+workers take turns, look at the priority they have, and ask again if it is
+wrong (`joinProAudio`). Testing that needs a fresh machine for each try.
+
+Windows also keeps 20% of CPU time for ordinary programs by default
+(`SystemResponsiveness`). Workers that never rest drop to priority 1 for part
+of the time: 17% of the readings at full load on a slow GitHub machine. Expect
+that near overload, not in normal playing.
+
+**Checks.** `src/tools/synth-workers-probe.cpp` plays the same passage with the
+workers off and on and compares them, and checks that the workers end with the
+patch. CI runs it on Windows, where it also fails if a worker is not real-time.
+
+CI also loads the plugins in a test host, but **without workers**: GitHub's
+machines have fewer than four physical cores, so its log says
+`synth workers: 0`. That line looks the same if the plugin cannot find
+`formuls_synth_workers_start`. To tell them apart, set
+`FORMULS_SYNTH_THREADS=2`, which should give 2 workers and 192 samples. The
+plugins of PR #82 were checked that way on Windows (VST3), and with the default
+on a 10-core Linux machine (VST3 and LV2) and a Mac (VST3 and AU).
+
+### What it gains
+
+Measure it by where it breaks, not by average time: macOS lowers the clock
+until the work just fits the deadline, so a light load hides the gain. Full
+patch in a Core Audio callback on an M5 (512 frames, 10.67 ms), six modulated
+synths, each callback repeating the work N times, 6 s per run:
+
+| load | no workers: late callbacks | 2 workers | 3 workers |
+|---|---|---|---|
+| x5 | 14 of 560 | 0 of 563 | 3 of 561 |
+| x6 | 229 of 229 | 3 of 560 | 6 of 555 |
+| x7 | 249 of 249 | 0 of 563 | 7 of 554 |
+| x9 | 218 of 218 | 1 of 561 | 11 of 552 |
+| x11 | 191 of 191 | 149 of 444 | 115 of 473 |
+
+At x3, two runs each, the 99th percentile was 7.6 to 8.0 ms with real-time
+workers outside the workgroup and 6.0 ms inside it. At x1 the workers lower the
+average but not the slowest callbacks.
+
+**Activity Monitor shows more, not less.** Six synths on an M5, in a test host
+using the device's workgroup, went from 37% to 54-71% CPU. Instructions rose
+7-9%, and the estimated power fell from 351-426 to 259-308 mW: the work
+moved to slower efficiency cores, which need longer for it. The app's own
+figure rises too.
+
+**On the appliance** (GMKtec G5, N97), images of 27 December, played by hand:
+
+| image | running for | audio thread | each worker | late callbacks | longest (deadline 10.67 ms) | xruns |
+|---|---|---|---|---|---|---|
+| regular | 36 min | 45.6% | about 40% | 8 | 15.2 ms | 0 |
+| uxlog | 47 min | 49% | about 42% | 4 | 13.4 ms | 0 |
+
+No clicks or dropouts were heard on either, and the CPU did not throttle.
+
+**On Windows** the only figures are from GitHub's shared machines, which vary a
+lot and are far slower than a real PC. Six synths, average callback without and
+with two workers: 23.3 and 10.3 ms, 24.4 and 9.9, 64.1 and 26.6, 39.1 and 18.4.
+
+**Not tested:** the Windows app on a real PC with a sound card, and any plugin
+in a real DAW.

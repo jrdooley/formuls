@@ -41,6 +41,9 @@ public:
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout&) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+   #if JUCE_MAC
+    void audioWorkgroupContextChanged (const juce::AudioWorkgroup&) override;
+   #endif
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override   { return true; }

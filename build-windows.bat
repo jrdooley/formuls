@@ -105,7 +105,7 @@ REM C++ from the puredata.cpp architecture, and cl builds each into a DLL
 REM linked against libpd (the app's Pd, not pd.dll). Pd finds an external's
 REM setup function by name, so it is exported explicitly.
 cd "%ROOT%\src\faust"
-for %%d in (f_repeater f_reverb formuls) do (
+for %%d in (f_repeater f_reverb) do (
     faust -i -a puredata.cpp -vec -lv 0 -vs 4 %%d.dsp -o "%ROOT%\build\%%d.cpp"
     if errorlevel 1 (
         echo faust failed on %%d.dsp
@@ -116,6 +116,28 @@ for %%d in (f_repeater f_reverb formuls) do (
         echo compiling %%d~ failed
         exit /b 1
     )
+)
+
+REM The synth can run on worker threads (the app starts them; see
+REM FormulsEngine::start). synth-workers.h goes into Faust's own puredata.cpp
+REM right after the generated class, and takes over its name. Same flags as
+REM above otherwise; it needs C++17.
+set "FAUST_ARCH="
+for /f "delims=" %%a in ('faust --archdir') do set "FAUST_ARCH=%%a"
+%PYTHON% "%ROOT%\src\tools\add-synth-workers.py" "%FAUST_ARCH%\puredata.cpp" "%ROOT%\build\puredata-workers.cpp"
+if errorlevel 1 (
+    echo could not add the synth workers to %FAUST_ARCH%\puredata.cpp
+    exit /b 1
+)
+faust -i -a "%ROOT%\build\puredata-workers.cpp" -vec -lv 0 -vs 4 formuls.dsp -o "%ROOT%\build\formuls.cpp"
+if errorlevel 1 (
+    echo faust failed on formuls.dsp
+    exit /b 1
+)
+cl /nologo /O2 /EHsc /LD /std:c++17 /DNEWIO=0 /Dmydsp=formuls_core /DSYNTH_WORKERS_CLASS=formuls /I"%PDSRC%" /I"%ROOT%\src\faust" "%ROOT%\build\formuls.cpp" /Fo"%ROOT%\build\\" /link "%PDLIB%" /EXPORT:formuls_tilde_setup /OUT:"%ROOT%\build\pd\externals\formuls~.dll"
+if errorlevel 1 (
+    echo compiling formuls~ failed
+    exit /b 1
 )
 
 REM --- Ableton Link (abl_link~) Pd external ---
