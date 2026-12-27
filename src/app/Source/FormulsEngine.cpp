@@ -11,6 +11,10 @@
 #include <cstdlib>    // getenv, for the recording-tap switch
 #include <string>
 
+#if JUCE_MAC
+ #include <dlfcn.h>
+#endif
+
 namespace formuls
 {
 
@@ -75,6 +79,19 @@ juce::Result FormulsEngine::start (juce::AudioDeviceManager& deviceManager,
     if (device == nullptr)
         return juce::Result::fail ("Could not open audio device \""
                                    + outputDeviceName + "\"");
+
+   #if JUCE_MAC
+    // Two workers for the six synths (synth-workers.h reads this when the patch
+    // first loads), if the Mac has the cores for them. Nobody sets environment
+    // variables for a Mac app, so it is on unless FORMULS_SYNTH_THREADS says
+    // otherwise (0 = off). Not in startHosted(): a host may unload a plugin,
+    // and the workers' code with it, while they are running.
+    if (juce::SystemStats::getNumPhysicalCpus() >= 4)
+        setenv ("FORMULS_SYNTH_THREADS", "2", 0);
+
+    juce::Logger::writeToLog ("synth workers: " + juce::SystemStats::getEnvironmentVariable (
+                                  "FORMULS_SYNTH_THREADS", "0"));
+   #endif
 
     // libpd runs at the rate the device *actually* opened at, which may
     // differ from the rate requested above if the device can't provide it.
@@ -242,8 +259,51 @@ void FormulsEngine::stop()
 }
 
 //==============================================================================
+#if JUCE_MAC
+// Puts the synth workers in the audio device's workgroup, so macOS schedules
+// them, and picks the clock speed, for one shared deadline. Without it the
+// split work looks like less work, and the slowest callbacks get slower.
+static void joinSynthWorkersTo (const juce::AudioWorkgroup& group)
+{
+    struct Shared
+    {
+        juce::CriticalSection lock;
+        juce::AudioWorkgroup group;
+    };
+
+    // Never destroyed: the workers run until the process has gone.
+    static auto* shared = new Shared();
+
+    // In formuls~, which the patch has loaded by now (synth-workers.h).
+    using Call = void (*) (void (*) (void*), void*);
+    const auto call = (Call) dlsym (RTLD_DEFAULT, "formuls_synth_workers_call");
+
+    if (call == nullptr)
+        return;
+
+    {
+        const juce::ScopedLock sl (shared->lock);
+        shared->group = group;
+    }
+
+    call ([] (void* context)
+    {
+        // Leaves the previous device's group first, if there was one.
+        thread_local juce::WorkgroupToken token;
+        auto& s = *static_cast<Shared*> (context);
+        const juce::ScopedLock sl (s.lock);
+        s.group.join (token);
+    }, shared);
+}
+#endif
+
 void FormulsEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
+   #if JUCE_MAC
+    if (device != nullptr)
+        joinSynthWorkersTo (device->getWorkgroup());
+   #endif
+
     const auto bufferSize = device != nullptr ? device->getCurrentBufferSizeSamples() : 0;
     prepareRender (bufferSize);
     audioThread.prepare (actualSampleRate > 0 ? 1000.0 * bufferSize / actualSampleRate : 0.0);
