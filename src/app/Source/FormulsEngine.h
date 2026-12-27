@@ -61,6 +61,7 @@
 #include "PdBase.hpp"
 #include "AudioRecorder.h"
 #include "SafetyLimiter.h"
+#include "AudioThread.h"
 #include "OscBridge.h"
 #include "PdOscOut.h"
 #include "SpectralAnalyser.h"
@@ -274,6 +275,11 @@ private:
     juce::Result bootPd (int numOutputChannels, double sampleRate, const juce::File& patchDir);
     void prepareRender (int maxBlockSize);   // not on the audio thread
     void render (float* const* outputChannelData, int numOutputChannels, int numSamples);
+
+    // Around every use of pd that can happen while audio runs: the ticks and
+    // notes on the audio thread, the GUI's messages in OscBridge.
+    PdLock pdLock;
+    AudioThread audioThread;   // the device's own thread; unused in a plugin
 
     pd::PdBase pd;
     pd::Patch patch;

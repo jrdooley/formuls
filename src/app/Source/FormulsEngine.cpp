@@ -204,8 +204,8 @@ juce::Result FormulsEngine::bootPd (int numOutputChannels, double sampleRate, co
     // fatal -- the engine still makes sound, it just cannot be driven from
     // the GUI -- so it is reported rather than aborting the start.
     if (directGuiSink)
-        oscBridge.startDirect (pd);
-    else if (auto oscResult = oscBridge.start (pd, OpenStageControlProcess::patchOscPort);
+        oscBridge.startDirect (pd, pdLock);
+    else if (auto oscResult = oscBridge.start (pd, pdLock, OpenStageControlProcess::patchOscPort);
              oscResult.failed())
         juce::Logger::writeToLog (oscResult.getErrorMessage());
 
@@ -253,7 +253,9 @@ void FormulsEngine::stop()
 //==============================================================================
 void FormulsEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
-    prepareRender (device != nullptr ? device->getCurrentBufferSizeSamples() : 0);
+    const auto bufferSize = device != nullptr ? device->getCurrentBufferSizeSamples() : 0;
+    prepareRender (bufferSize);
+    audioThread.prepare (actualSampleRate > 0 ? 1000.0 * bufferSize / actualSampleRate : 0.0);
 }
 
 void FormulsEngine::prepareRender (int maxBlockSize)
@@ -328,7 +330,9 @@ void FormulsEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
                                                       int numSamples,
                                                       const juce::AudioIODeviceCallbackContext&)
 {
+    audioThread.callbackStarted();
     render (outputChannelData, numOutputChannels, numSamples);
+    audioThread.callbackFinished();
 }
 
 void FormulsEngine::queueNoteOn (int channel, int note, int velocity) noexcept
@@ -346,6 +350,7 @@ void FormulsEngine::sendNextQueuedNote()
     if (scope.blockSize1 > 0)
     {
         const auto& n = noteQueue[(size_t) scope.startIndex1];
+        const PdLock::ScopedLockType sl (pdLock);
         pd.sendNoteOn (n.channel, n.note, n.velocity);
     }
 }
@@ -365,7 +370,11 @@ void FormulsEngine::render (float* const* outputChannelData, int numOutputChanne
         if (samplesLeftInTick == 0)
         {
             sendNextQueuedNote();
-            pd.processFloat (1, pdInputBuffer.data(), pdOutputBuffer.data());
+            {
+                // Per tick, so that a GUI message can get in between.
+                const PdLock::ScopedLockType sl (pdLock);
+                pd.processFloat (1, pdInputBuffer.data(), pdOutputBuffer.data());
+            }
             samplesLeftInTick = blockSize;
         }
 
@@ -518,6 +527,7 @@ void FormulsEngine::timerCallback()
     // Runs on the message thread: moves queued patch messages out of libpd's
     // ring buffer and into the receive* callbacks below.
     pd.receiveMessages();
+    audioThread.report();
 }
 
 void FormulsEngine::handleQuitRequest()

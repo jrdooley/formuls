@@ -75,6 +75,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "AudioThread.h"
 
 namespace pd { class PdBase; }
 
@@ -143,11 +144,11 @@ public:
         Returns Result::ok(), or a failure naming the port if it could not be
         bound (which usually means another formuls is already running).
         pdToFeed must outlive the bridge. */
-    juce::Result start (pd::PdBase& pdToFeed, int udpPort);
+    juce::Result start (pd::PdBase& pdToFeed, const PdLock& lock, int udpPort);
 
     /** Feeds pdToFeed from post() only, with no socket: the embedded GUI
         server hands messages over in-process (EmbeddedGuiServer.h). */
-    void startDirect (pd::PdBase& pdToFeed);
+    void startDirect (pd::PdBase& pdToFeed, const PdLock& lock);
 
     /** Thread-safe. Queues one message; the queue is drained on the message
         thread, through the same forward() a UDP message takes, so the patch
@@ -217,6 +218,7 @@ private:
     std::vector<juce::OSCMessage> posted;
     bool accepting = false;   // under postLock
     pd::PdBase* pd = nullptr;
+    const PdLock* pdLock = nullptr;   // the engine's; set with pd
     bool listening = false;
     int messageCount = 0;
 

@@ -57,10 +57,12 @@ def build_patch(path, n, modes, until_ms):
 
     pmetro = p.obj(400, 20, "metro 10")
     p.connect(load, 0, pmetro, 0)
-    p.connect(pmetro, 0, p.obj(400, 45, "s master-param-update-throttle"), 0)
+    p.connect(pmetro, 0, p.obj(400, 45, "s 999-param-throttle"), 0)
+    p.connect(pmetro, 0, p.obj(400, 67, "s master-param-update-throttle"), 0)   # before the clocks were staggered
     gmetro = p.obj(600, 20, "metro 40")
     p.connect(load, 0, gmetro, 0)
-    p.connect(gmetro, 0, p.obj(600, 45, "s master-gui-update-throttle"), 0)
+    p.connect(gmetro, 0, p.obj(600, 45, "s 999-gui-throttle"), 0)
+    p.connect(gmetro, 0, p.obj(600, 67, "s master-gui-update-throttle"), 0)   # before the clocks were staggered
 
     send = p.obj(20, 300, "s bench-in")
 

@@ -80,6 +80,36 @@ timeline and compared every value on outlet 0:
 - **Reset, quantise, a first value of 0**: same end values.
 - **Full `_main.pd` load**: console output identical to HEAD.
 
+## Staggered clocks (Dec 2026)
+
+Every automater used to run on the same two clocks: values every 10 ms, GUI
+updates every 40 ms. All 427 therefore did their work in the same 64-sample
+audio tick. Because 10 ms is a little less than a 512-sample callback
+(10.67 ms), every 15th callback held two of those bursts plus a GUI burst: it
+was 1 in 15 of all callbacks but nearly half of the slowest 1%.
+
+`AUTOMATER_TIMING` in `_main.pd` now gives the master controls and the six
+synths a turn each: `param-throttle-0..6` 1.43 ms apart and `gui-throttle-0..6`
+5.71 ms apart. `f.util.oscinparse` relays its synth's turn to
+`$0-param-throttle` / `$0-gui-throttle`, which the automaters inside it use.
+Rates are unchanged; a synth's values arrive up to 8.6 ms later than before.
+
+Measured on a Mac with six modulated synths, 48 s per run, wall time per
+callback with `FORMULS_SYNTH_THREADS=2`:
+
+| | 99th percentile | 99.8th percentile |
+|---|---|---|
+| freezer idle, before (2 runs) | 1.73, 1.75 ms | 1.97, 1.98 ms |
+| freezer idle, after (2 runs) | 1.34, 1.36 ms | 1.55, 1.64 ms |
+| freezer running, before (3 runs) | 1.92 to 2.01 ms | 2.34 to 2.49 ms |
+| freezer running, after (3 runs) | 1.89 to 1.93 ms | 2.09 to 2.10 ms |
+| and the freezer's right channel moved (3 runs) | 1.75 to 1.78 ms | 1.90 to 1.93 ms |
+
+The last row is a second fix: the right channel's FFT ran one tick before the
+FFT of the freezer's pitch shifter, so both fell in the same callback. Its
+`block~` offset is now 8192 instead of 4096 (see the note in
+`f.audio.rollingfreezer~`). Callbacks over 2 ms went from 100 to 15 in three runs.
+
 ## Reproduce
 
     python3 src/tools/automater-load-bench.py -n 400 --modes playback lfo chaos

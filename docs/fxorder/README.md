@@ -74,8 +74,8 @@ The dry path is not ducked.
   state, see below) is deliberately swallowed.
 - `f.util.reset.pd` (FX canvas): on `<n>-reset` — raised by both a synth's reset
   button and the global reset — sends the default `fxstate` to the GUI and
-  `fxorder 0 1 2 3 4 5 6 8 7` straight to Faust. Sending to Faust directly means
-  the audio resets even if no GUI is connected.
+  `formuls<n> fxorder 0 1 2 3 4 5 6 8 7` to `to-faust-<n>`. The GUI does not send
+  the order back when Pd sets `fxstate`, so this message is what resets the audio.
 
 ### GUI (`src/gui/_main.json`)
 

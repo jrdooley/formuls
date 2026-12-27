@@ -201,8 +201,8 @@ both build scripts:
   pays alongside packing.
 
 Both build scripts also run `src/tools/brand-osc.sh` on the same unpacked package,
-so the shipped client's greeting header reads `formuls 0.3.0-beta` rather than
-`Open Stage Control v1.31.0`. Same contract as the perf patch: matched on the
+so the shipped client's greeting header reads `formuls 0.3.0-beta` and its browser
+tab `formuls v0.3.0-beta`, rather than `Open Stage Control v1.31.0`. Same contract as the perf patch: matched on the
 markup rather than a line number, a no-op on an already-branded tree, and a hard
 build failure if the header ever changes. Builds up to and including
 `formuls-0.3.0-beta.app` shipped unbranded — that script existed but nothing
@@ -395,6 +395,17 @@ What changed on `main` between 9 and 18 November 2026, and where each is written
 | 18 Nov | Step locks: edits while writing a step are silent; an EDIT menu in the STEP SEQUENCER modal shows any synth parameter there | branch `param-step-seq-additions` | [`step-locks/README.md`](step-locks/README.md) |
 | 21 Nov | Quantise acts after the automation (delay time, AM frequency, attack/decay/release; FM's quantiser gets equal bins); decay quantise reached Faust for the first time; attack/decay/release quantise to 0.125-4 beats at the master tempo | branch `fixes-0.3.5` | Pd comments in `f.util.oscformat.pd` and `f.util.oscinparse.pd`; [`ai-action-summary`](ai-action-summary/ai-action-summary.md) |
 | 21 Nov | STEP CLEAR is held + tap, one step; the three step buttons moved above FREQ SNAP; X/Y hold in the sequencer modal; menus kept inside it; reset-row layout; TEST TONE button removed; KEYS hidden; version 0.3.5 | branch `fixes-0.3.5` | [`step-locks/README.md`](step-locks/README.md), [`ai-action-summary`](ai-action-summary/ai-action-summary.md) |
+
+## 13. December 2026
+
+| when | change | commits | where documented |
+|---|---|---|---|
+| 18 Dec | **Pitchshift replaced.** `ef.transpose(1024,512)` never produced the target pitch: its two read heads were out of phase, which put partials on a 47 Hz grid at +12 (15–92 cents off, 8–17 % tremolo), the ring-modulation sound. Now a pitch-synchronous 4-head granular shifter locked to `oscfreq`: 0 cents on single notes, no tremolo, same attacks; chords and inharmonic FM improve less. CPU 6.2 → 17.5 ns/sample on a Mac; not yet measured on the N97 | branch `pitchshift-psync` | [`pitchshift/README.md`](pitchshift/README.md) |
+| 18 Dec | **Saturation drive 2 (was 1.57).** THD at full saturation rises by a third to two-thirds (13.0 → 17.3 % at full-scale input, 4.5 → 6.7 % at half); the wet path is scaled by 0.848 so loudness stays within ±0.7 dB of before across input levels | branch `saturation-drive-2` | the comment above `saturation` in `src/faust/ffx.lib` |
+| 24 Dec | **BPM can be modulated**: chaos, LFO, external mod and depth now act on the mixer's BPM slider (0–1 = 0–240 BPM, clipped to 1–240), and the slider follows. Also rounds the tempo: 63, 125, 126 and 127 used to play 1 BPM slow | branch `bpm-modulation` | the comment in `_main.pd`, `TEMPO_&_PITCH` |
+| 24 Dec | **Freezer LFO and external mod fixed.** The Rolling Freezer Level slider ignored both: the GUI sends `rollingfreezerlevel...`, Pd listened for `rollingfreezerwetlevel...`. Transpose, level and dry level LFOs also had their rate and depth curves applied twice; a half-way rate slider now runs at 0.322 Hz, as on the synth sliders | branch `fix-freezer-modulation` | the comment in `f.util.lfoparse.pd` |
+| 24 Dec | **Freezer repeater send and feedback can be modulated**: the GUI drew chaos and LFO layers that Pd never read. Global Reset now resets feedback in the engine (only its fader went to 0 before) and clears the chaos and LFO widgets of dry level, repeater send and feedback. A modulated transpose slider shows the step that is playing | branch `freezer-remaining-modulation` | the comment in `_main.pd`, `ROLLINGFREEZER` |
+| 24 Dec | **Modulation works from launch.** Chaos, LFO and external mod did nothing on any synth, sequencer or freezer control until that control had been moved once: the automater's record-pause gate starts shut and only a GUI value opened it. Switching modulation on now opens it too | branch `modulation-at-launch` | the comment in `f.seq.automater.pd`, `RECORD_GUI_UPDATE_PAUSE` |
 
 ---
 
