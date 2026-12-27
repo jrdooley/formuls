@@ -301,7 +301,11 @@ void* FormulsEngine::findInSynth (const char* functionName) const
 
     return module != nullptr ? (void*) GetProcAddress (module, functionName) : nullptr;
    #else
-    const auto file = externals.getChildFile (JUCE_MAC ? "formuls~.pd_darwin" : "formuls~.pd_linux");
+   #if JUCE_MAC
+    const auto file = externals.getChildFile ("formuls~.pd_darwin");
+   #else
+    const auto file = externals.getChildFile ("formuls~.pd_linux");
+   #endif
 
     // Pd never unloads an external, so the address outlives this handle.
     const auto handle = dlopen (file.getFullPathName().toRawUTF8(), RTLD_NOW | RTLD_NOLOAD);
