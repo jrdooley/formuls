@@ -216,6 +216,8 @@ jobs:
           probe.exe render "%APP%\libpd.dll" "%APP%\pd" 0 off.raw || exit /b 1
           probe.exe render "%APP%\libpd.dll" "%APP%\pd" 2 on.raw || exit /b 1
           probe.exe compare off.raw on.raw || exit /b 1
+          probe.exe render "%APP%\libpd.dll" "%APP%\pd" call:2 on.raw || exit /b 1
+          probe.exe compare off.raw on.raw || exit /b 1
 
       # The plugin (VST3) reuses the app folder's pd\ and gui\.
       - name: Build the plugin

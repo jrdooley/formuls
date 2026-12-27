@@ -20,8 +20,13 @@
  *
  * Off by default. FORMULS_SYNTH_THREADS=<n> in the environment starts n
  * workers; without it the synth is computed in place, with no added latency.
- * The Mac and Windows apps set it for themselves (FormulsEngine::start); the
- * plugins do not.
+ * The Mac and Windows apps set it for themselves (FormulsEngine::start). The
+ * plugins must not change their host's environment, so they call
+ * formuls_synth_workers_start instead; the environment, if set, still wins.
+ *
+ * The workers run only while there is a formuls~: they start with the first
+ * and have ended when the last one's destructor returns. So once a plugin has
+ * closed its patch, nothing of it is left running in the host.
  *
  * The Pd thread never waits on work nobody has started: it runs the block
  * itself. Workers take on the scheduling policy and priority of the thread
@@ -97,15 +102,15 @@ inline void yieldCpu()
 
 // The process's own environment on Windows: a DLL has a separate C runtime,
 // and with it a separate getenv.
-inline int wantedThreads()
+inline int threadsFromEnvironment()   // -1: not set
 {
    #if defined(_WIN32)
     char setting[16] = {};
     const auto length = GetEnvironmentVariableA ("FORMULS_SYNTH_THREADS", setting, sizeof (setting));
-    return length > 0 && length < sizeof (setting) ? std::atoi (setting) : 0;
+    return length > 0 && length < sizeof (setting) ? std::atoi (setting) : -1;
    #else
     const char* setting = std::getenv ("FORMULS_SYNTH_THREADS");
-    return setting != nullptr ? std::atoi (setting) : 0;
+    return setting != nullptr && *setting != 0 ? std::atoi (setting) : -1;
    #endif
 }
 
@@ -129,18 +134,21 @@ public:
     Semaphore() : sem (dispatch_semaphore_create (0)) {}
     void post() { dispatch_semaphore_signal (sem); }
     void wait() { dispatch_semaphore_wait (sem, DISPATCH_TIME_FOREVER); }
+    bool tryWait() { return dispatch_semaphore_wait (sem, DISPATCH_TIME_NOW) == 0; }
 private:
     dispatch_semaphore_t sem;
    #elif defined(_WIN32)
     Semaphore() : sem (CreateSemaphoreW (nullptr, 0, 0x7fffffff, nullptr)) {}
     void post() { ReleaseSemaphore (sem, 1, nullptr); }
     void wait() { WaitForSingleObject (sem, INFINITE); }
+    bool tryWait() { return WaitForSingleObject (sem, 0) == WAIT_OBJECT_0; }
 private:
     HANDLE sem;
    #else
     Semaphore() { sem_init (&sem, 0, 0); }
     void post() { sem_post (&sem); }
     void wait() { while (sem_wait (&sem) != 0) {} }   // EINTR: wait again
+    bool tryWait() { return sem_trywait (&sem) == 0; }
 private:
     sem_t sem;
    #endif
@@ -161,19 +169,39 @@ struct Job
 class Pool
 {
 public:
-    // Never destroyed: workers are still running when the process exits.
+    // Never destroyed: workers may still be running when the process exits.
     static Pool& get()
     {
         static Pool* pool = new Pool();
         return *pool;
     }
 
-    int numThreads() const { return threadsStarted; }
+    int numThreads() const { return threadsRunning.load (std::memory_order_acquire); }
+
+    // Asks for this many workers, unless the environment has said how many.
+    // Returns how many run. Not while audio is running.
+    int start (int count)
+    {
+        const std::lock_guard<std::mutex> lock (lifetime);
+
+        if (threadsFromEnvironment() < 0)
+            wanted = count;
+
+        if (synths > 0 && numThreads() == 0)
+            startThreads();
+
+        return numThreads();
+    }
 
     // Has every worker call fn (context), soon and once. See
     // formuls_synth_workers_call.
     void callOnEach (void (*fn) (void*), void* context)
     {
+        const std::lock_guard<std::mutex> lock (lifetime);   // not while they end
+
+        if (numThreads() == 0)
+            return;
+
         visitContext.store (context);
         visit.store (fn);
         visitNumber.fetch_add (1);
@@ -183,9 +211,11 @@ public:
                 wake.post();
     }
 
-    // Null when all slots are taken; the caller then computes in place.
+    // A synth is born. Null when all slots are taken; it then computes in place.
     Job* acquire (dsp* core)
     {
+        const std::lock_guard<std::mutex> lock (lifetime);
+
         for (auto& job : jobs)
         {
             bool expected = false;
@@ -194,6 +224,10 @@ public:
             {
                 job.core = core;
                 job.frames = 0;
+
+                if (++synths == 1)
+                    startThreads();
+
                 return &job;
             }
         }
@@ -201,11 +235,16 @@ public:
         return nullptr;
     }
 
-    // The job must be idle (see finish).
+    // A synth is gone; its job must be idle (see finish). Ends the workers if
+    // it was the last.
     void release (Job& job)
     {
+        const std::lock_guard<std::mutex> lock (lifetime);
         job.core = nullptr;
         job.used.store (false);
+
+        if (--synths == 0)
+            stopThreads();
     }
 
     void submit (Job& job)
@@ -248,10 +287,10 @@ public:
     }
 
 private:
-    Pool()
-    {
-        const int wanted = wantedThreads();
+    Pool() : wanted (threadsFromEnvironment()) {}
 
+    void startThreads()
+    {
         for (int i = 0; i < wanted && i < 16; ++i)
         {
            #if defined(_WIN32)
@@ -261,7 +300,6 @@ private:
             if (thread == nullptr)
                 break;
 
-            CloseHandle (thread);   // the thread runs on
            #else
             pthread_t thread;
 
@@ -272,10 +310,51 @@ private:
            #if defined(__linux__)
             pthread_setname_np (thread, ("formuls-synth" + std::to_string (i + 1)).c_str());
            #endif
-            workers.push_back (thread);
            #endif
-            ++threadsStarted;
+            workers.push_back (thread);
         }
+
+        threadsRunning.store ((int) workers.size(), std::memory_order_release);
+    }
+
+    // Every job is idle by now, so the workers are asleep or about to be.
+    void stopThreads()
+    {
+        if (workers.empty())
+            return;
+
+        quitting.store (true);
+
+        for (size_t i = 0; i < workers.size(); ++i)
+            wake.post();
+
+        for (auto thread : workers)
+        {
+           #if defined(_WIN32)
+            WaitForSingleObject (thread, INFINITE);
+            CloseHandle (thread);
+           #else
+            pthread_join (thread, nullptr);
+           #endif
+        }
+
+        workers.clear();
+        threadsRunning.store (0);
+
+        // As new, for the next patch. Above all, forget the function to call:
+        // it may be in a plugin that is about to be unloaded.
+        while (wake.tryWait()) {}
+        sleeping.store (0);
+        visitNumber.store (0);
+        visit.store (nullptr);
+        visitContext.store (nullptr);
+       #if ! defined(_WIN32)
+        feederKnown.store (false);
+       #endif
+       #if defined(__APPLE__)
+        applied = {};
+       #endif
+        quitting.store (false);
     }
 
     bool tryRun (Job& job)
@@ -308,8 +387,9 @@ private:
         // The task and priority of JUCE's WASAPI thread. Only the thread itself
         // can ask, so this is done here and not in matchPriority.
         DWORD task = 0;
+        const auto mmcss = AvSetMmThreadCharacteristicsW (L"Pro Audio", &task);
 
-        if (const auto mmcss = AvSetMmThreadCharacteristicsW (L"Pro Audio", &task))
+        if (mmcss != nullptr)
             AvSetMmThreadPriority (mmcss, AVRT_PRIORITY_NORMAL);
         else
             SetThreadPriority (GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
@@ -317,7 +397,7 @@ private:
         flushDenormals();
         int visitsMade = 0;
 
-        for (;;)
+        while (! quitting.load())
         {
             if (const int n = visitNumber.load(); n != visitsMade)
             {
@@ -356,10 +436,17 @@ private:
 
             wake.wait();
         }
+
+       #if defined(_WIN32)
+        if (mmcss != nullptr)
+            AvRevertMmThreadCharacteristics (mmcss);
+       #endif
     }
 
     // Gives the workers the feeding thread's policy and priority. Costs a
-    // thread-id comparison, except when the audio thread is a new one.
+    // thread-id comparison, except when the audio thread is a new one. Some
+    // plugin hosts use another of their threads for every block, so then the
+    // workers are only touched if the new one's scheduling differs.
     void matchPriority()
     {
        #if ! defined(_WIN32)   // there each worker sees to itself, in work()
@@ -383,32 +470,55 @@ private:
                                                  (thread_policy_t) &constraint, &count, &isDefault) == KERN_SUCCESS
                               && ! isDefault && constraint.computation > 0;
 
-        if (realtime)
+        if (realtime && std::memcmp (&constraint, &applied, sizeof (constraint)) != 0)
+        {
+            applied = constraint;
+
             for (auto& worker : workers)
                 thread_policy_set (pthread_mach_thread_np (worker), THREAD_TIME_CONSTRAINT_POLICY,
                                    (thread_policy_t) &constraint, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+        }
        #else
         int policy = SCHED_OTHER;
         sched_param param {};
 
         if (pthread_getschedparam (self, &policy, &param) == 0)
+        {
             for (auto& worker : workers)
-                pthread_setschedparam (worker, policy, &param);
+            {
+                int current = SCHED_OTHER;
+                sched_param now {};
+
+                if (pthread_getschedparam (worker, &current, &now) != 0
+                    || current != policy || now.sched_priority != param.sched_priority)
+                    pthread_setschedparam (worker, policy, &param);
+            }
+        }
        #endif
        #endif
     }
 
     Job                    jobs[32];
-    int                    threadsStarted = 0;
+    std::mutex             lifetime;       // the four below; not taken in compute()
+    int                    wanted = 0, synths = 0;
+   #if defined(_WIN32)
+    std::vector<HANDLE>    workers;
+   #else
+    std::vector<pthread_t> workers;
+   #endif
+    std::atomic<int>       threadsRunning { 0 };
+    std::atomic<bool>      quitting { false };
     std::atomic<int>       pending { 0 }, sleeping { 0 };
     Semaphore              wake;
     std::atomic<void (*) (void*)> visit { nullptr };
     std::atomic<void*>     visitContext { nullptr };
     std::atomic<int>       visitNumber { 0 };
    #if ! defined(_WIN32)
-    std::vector<pthread_t> workers;
     std::atomic<pthread_t> feeder { pthread_t() };
     std::atomic<bool>      feederKnown { false };
+   #endif
+   #if defined(__APPLE__)
+    thread_time_constraint_policy_data_t applied {};   // what the workers have
    #endif
 };
 
@@ -467,17 +577,28 @@ private:
 
 } // namespace synth_workers
 
-#if ! defined(_WIN32)
-// For the app, which finds it with dlsym once the patch has loaded formuls~:
-// each worker calls fn (context) on its own thread. The Mac app uses it to put
-// the workers in the audio device's workgroup, which only the thread itself can
-// do. Both must stay valid for good: nothing says when the last call is made.
-extern "C" __attribute__ ((visibility ("default"), used))
-void formuls_synth_workers_call (void (*fn) (void*), void* context)
+#if defined(_WIN32)
+ #define SYNTH_WORKERS_EXPORT extern "C" __declspec (dllexport)
+#else
+ #define SYNTH_WORKERS_EXPORT extern "C" __attribute__ ((visibility ("default"), used))
+#endif
+
+// For FormulsEngine, which looks these up once the patch has loaded formuls~.
+
+// Starts this many workers, unless FORMULS_SYNTH_THREADS has decided. Returns
+// how many run. Call it before audio does.
+SYNTH_WORKERS_EXPORT int formuls_synth_workers_start (int count)
+{
+    return synth_workers::Pool::get().start (count);
+}
+
+// Each worker calls fn (context) on its own thread. On the Mac this puts the
+// workers in the audio device's workgroup, which only the thread itself can
+// do. Both must stay valid until the last formuls~ has gone.
+SYNTH_WORKERS_EXPORT void formuls_synth_workers_call (void (*fn) (void*), void* context)
 {
     synth_workers::Pool::get().callOnEach (fn, context);
 }
-#endif
 
 typedef mydsp SynthCore;   // the class Faust generated
 #undef mydsp
@@ -489,8 +610,7 @@ class mydsp : public dsp
 public:
     mydsp() : core (new SynthCore())
     {
-        if (synth_workers::Pool::get().numThreads() > 0)
-            job = synth_workers::Pool::get().acquire (core);
+        job = synth_workers::Pool::get().acquire (core);
     }
 
     ~mydsp() override
@@ -531,7 +651,7 @@ public:
 
     void compute (int frames, float** in, float** out) override
     {
-        if (job == nullptr)
+        if (job == nullptr || synth_workers::Pool::get().numThreads() == 0)
         {
             pushControls();
             core->compute (frames, in, out);

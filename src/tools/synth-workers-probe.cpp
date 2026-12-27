@@ -6,6 +6,8 @@
 // later. See src/tools/README.md.
 //
 //   synth-workers-probe render <libpd> <pd folder> <workers> <out.raw>
+//       <workers>: 0, 2, ... through the environment, as in the apps, or
+//       call:2 through formuls_synth_workers_start, as in the plugins
 //   synth-workers-probe compare <off.raw> <on.raw>
 //
 // libpd is loaded at run time, so nothing needs to be linked.
@@ -26,7 +28,12 @@
  #include <windows.h>
  #include <tlhelp32.h>
 #else
+ #include <dirent.h>
  #include <dlfcn.h>
+#endif
+
+#ifdef __APPLE__
+ #include <mach/mach.h>
 #endif
 
 static constexpr int rate = 48000, tick = 64, ticksPerCallback = 8, channels = 2;
@@ -95,14 +102,61 @@ struct WorkerPriorities
 };
 #endif
 
-static int render (const char* libpdPath, const char* patchFolder, const char* workers, const char* outPath)
+static int countThreads()
 {
+    int count = 0;
+   #if defined(_WIN32)
+    auto snapshot = CreateToolhelp32Snapshot (TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 t {};
+    t.dwSize = sizeof (t);
+
+    for (auto more = Thread32First (snapshot, &t); more; more = Thread32Next (snapshot, &t))
+        count += t.th32OwnerProcessID == GetCurrentProcessId() ? 1 : 0;
+
+    CloseHandle (snapshot);
+   #elif defined(__APPLE__)
+    thread_act_array_t threads;
+    mach_msg_type_number_t n = 0;
+
+    if (task_threads (mach_task_self(), &threads, &n) == KERN_SUCCESS)
+        vm_deallocate (mach_task_self(), (vm_address_t) threads, n * sizeof (thread_act_t));
+
+    count = (int) n;
+   #else
+    if (auto* tasks = opendir ("/proc/self/task"))
+    {
+        while (auto* entry = readdir (tasks))
+            count += entry->d_name[0] != '.' ? 1 : 0;
+
+        closedir (tasks);
+    }
+   #endif
+    return count;
+}
+
+// The formuls~ that Pd has loaded, found as FormulsEngine::findInSynth does.
+static void* findSynth (const std::string& patchFolder)
+{
+   #if defined(_WIN32)
+    return (void*) GetModuleHandleA ((patchFolder + "\\externals\\formuls~.dll").c_str());
+   #elif defined(__APPLE__)
+    return dlopen ((patchFolder + "/externals/formuls~.pd_darwin").c_str(), RTLD_NOW | RTLD_NOLOAD);
+   #else
+    return dlopen ((patchFolder + "/externals/formuls~.pd_linux").c_str(), RTLD_NOW | RTLD_NOLOAD);
+   #endif
+}
+
+static int render (const char* libpdPath, const char* patchFolder, const char* workersWanted, const char* outPath)
+{
+    const bool byCall = std::strncmp (workersWanted, "call:", 5) == 0;
+    const char* workers = byCall ? workersWanted + 5 : workersWanted;
    #ifdef _WIN32
-    _putenv_s ("FORMULS_SYNTH_THREADS", workers);   // as FormulsEngine::start does
+    _putenv_s ("FORMULS_SYNTH_THREADS", byCall ? "" : workers);   // as FormulsEngine::start does
     SetThreadPriority (GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     void* pd = (void*) LoadLibraryExA (libpdPath, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
    #else
-    setenv ("FORMULS_SYNTH_THREADS", workers, 1);
+    if (byCall) unsetenv ("FORMULS_SYNTH_THREADS");
+    else        setenv ("FORMULS_SYNTH_THREADS", workers, 1);
     void* pd = dlopen (libpdPath, RTLD_NOW | RTLD_GLOBAL);
    #endif
 
@@ -125,11 +179,31 @@ static int render (const char* libpdPath, const char* patchFolder, const char* w
     addFloat (1.0f);
     finishMessage ("pd", "dsp");
 
-    if (find<void* (const char*, const char*)> (pd, "libpd_openfile") ("_main.pd", patchFolder) == nullptr)
+    void* patch = nullptr;
+    const auto open = [&]
     {
-        std::printf ("could not open _main.pd in %s\n", patchFolder);
+        patch = find<void* (const char*, const char*)> (pd, "libpd_openfile") ("_main.pd", patchFolder);
+
+        if (patch == nullptr)
+        {
+            std::printf ("could not open _main.pd in %s\n", patchFolder);
+            return false;
+        }
+
+        if (! byCall)
+            return true;
+
+        auto* synth = findSynth (patchFolder);
+        const int running = synth != nullptr ? find<int (int)> (synth, "formuls_synth_workers_start") (std::atoi (workers)) : -1;
+
+        if (running != std::atoi (workers))
+            std::printf ("FAIL: asked for %s workers, got %d\n", workers, running);
+
+        return running == std::atoi (workers);
+    };
+
+    if (! open())
         return 1;
-    }
 
     find<int (const char*, float)> (pd, "libpd_float") ("formuls-app-osc", 1.0f);
 
@@ -222,6 +296,34 @@ static int render (const char* libpdPath, const char* patchFolder, const char* w
 
     priorities.print ("quarter load");
    #endif
+
+    // Closing the patch must end the workers, or a plugin would leave them
+    // behind in its host; opening it again must bring them back. Asking for 0
+    // only changes what the next patch gets, so it is a way to ask how many run.
+    auto* close = find<void (void*)> (pd, "libpd_closefile");
+    auto* running = find<int (int)> (findSynth (patchFolder), "formuls_synth_workers_start");
+    const int before = running (0), threadsBefore = countThreads();
+    close (patch);
+    const int closed = running (0), threadsClosed = countThreads();
+
+    if (! open())
+        return 1;
+
+    for (int t = 0; t < 1000; ++t)
+        process (1, in, block);
+
+    const int reopened = running (0);
+    close (patch);
+    const int closedAgain = running (0);
+    std::printf ("workers: %d playing, %d closed, %d reopened, %d closed (all threads: %d, then %d)\n",
+                 before, closed, reopened, closedAgain, threadsBefore, threadsClosed);
+
+    if (before != std::atoi (workers) || reopened != before || closed != 0 || closedAgain != 0)
+    {
+        std::printf ("FAIL: the workers did not start and end with the patch\n");
+        return 1;
+    }
+
     std::fflush (stdout);
     return 0;
 }

@@ -58,6 +58,15 @@ public:
     /** True if another instance than `instance` rendered in the last `handoverMs`. */
     bool isAnotherInstancePlaying (const void* instance) const noexcept;
 
+    /** What the engine adds, in samples: the safety limiter's look-ahead and
+        the synth workers' tick. Valid after prepare(). */
+    int getLatencySamples() const noexcept;
+
+   #if JUCE_MAC
+    /** The host's workgroup, for the synth workers. */
+    void setAudioWorkgroup (const juce::AudioWorkgroup& group)   { engine.setAudioWorkgroup (group); }
+   #endif
+
     void getState (juce::MemoryBlock&);
     void setState (const void* data, int sizeInBytes);
 

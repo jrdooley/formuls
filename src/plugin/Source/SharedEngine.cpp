@@ -246,6 +246,12 @@ bool SharedEngine::render (const void* instance, juce::AudioBuffer<float>& buffe
     return rendered;
 }
 
+int SharedEngine::getLatencySamples() const noexcept
+{
+    const auto limiter = SafetyLimiter::configFromEnvironment().enabled ? SafetyLimiter::latencySamples : 0;
+    return limiter + engine.getSynthLatencySamples();
+}
+
 void SharedEngine::forget (const void* instance) noexcept
 {
     auto expected = instance;

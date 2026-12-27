@@ -11,7 +11,12 @@
 #include <cstdlib>    // getenv, for the recording-tap switch
 #include <string>
 
-#if JUCE_MAC
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#else
  #include <dlfcn.h>
 #endif
 
@@ -84,8 +89,7 @@ juce::Result FormulsEngine::start (juce::AudioDeviceManager& deviceManager,
     // Two workers for the six synths (synth-workers.h reads this when the patch
     // first loads), if the machine has the cores for them. Nobody sets
     // environment variables for a desktop app, so it is on unless FORMULS_SYNTH_THREADS says
-    // otherwise (0 = off). Not in startHosted(): a host may unload a plugin,
-    // and the workers' code with it, while they are running.
+    // otherwise (0 = off). A plugin does it differently: see startHosted().
     if (juce::SystemStats::getNumPhysicalCpus() >= 4)
     {
        #if JUCE_WINDOWS
@@ -136,6 +140,19 @@ juce::Result FormulsEngine::startHosted (int numOutputChannels, double sampleRat
     if (auto result = bootPd (numOutputChannels, sampleRate, patchDir); result.failed())
         return result;
 
+    // Two workers for the six synths, as in the apps. Asked for with a call:
+    // the environment is the host's, and changing it while other threads read
+    // it can crash them. FORMULS_SYNTH_THREADS still decides if it is set.
+    // They end when stop() closes the patch.
+    using Start = int (*) (int);
+    if (const auto startWorkers = (Start) findInSynth ("formuls_synth_workers_start"))
+        synthWorkers = startWorkers (juce::SystemStats::getNumPhysicalCpus() >= 4 ? 2 : 0);
+
+    juce::Logger::writeToLog ("synth workers: " + juce::String (synthWorkers));
+   #if JUCE_MAC
+    joinSynthWorkersToWorkgroup();   // the host's, if it gave one before a restart
+   #endif
+
     prepareRender (maxBlockSize);
     running = true;
 
@@ -161,6 +178,7 @@ juce::Result FormulsEngine::bootPd (int numOutputChannels, double sampleRate, co
         return juce::Result::fail ("Could not initialise libpd");
 
     pdOutputChannels = numOutputChannels;
+    patchFolder = patchDir;
     noteFifo.reset();   // nothing renders yet: notes from before a restart are stale
 
     pd.setReceiver (this);
@@ -253,6 +271,7 @@ void FormulsEngine::stop()
     }
 
     pd.clear();   // stops DSP, detaches hooks, unsubscribes all receivers
+    synthWorkers = 0;   // they ended with the patch
 
     if (activeDeviceManager != nullptr)
     {
@@ -266,41 +285,68 @@ void FormulsEngine::stop()
 }
 
 //==============================================================================
+// A function of the formuls~ that this engine's patch uses. By file first: a
+// host can have several formuls plugins loaded, each with its own. If this
+// one's was never loaded, Pd already had a formuls~ from another copy and used
+// that, so then look for it by name.
+void* FormulsEngine::findInSynth (const char* functionName) const
+{
+    const auto externals = patchFolder.getChildFile ("externals");
+
+   #if JUCE_WINDOWS
+    auto module = GetModuleHandleW (externals.getChildFile ("formuls~.dll")
+                                        .getFullPathName().toWideCharPointer());
+    if (module == nullptr)
+        module = GetModuleHandleW (L"formuls~.dll");
+
+    return module != nullptr ? (void*) GetProcAddress (module, functionName) : nullptr;
+   #else
+    const auto file = externals.getChildFile (JUCE_MAC ? "formuls~.pd_darwin" : "formuls~.pd_linux");
+
+    // Pd never unloads an external, so the address outlives this handle.
+    const auto handle = dlopen (file.getFullPathName().toRawUTF8(), RTLD_NOW | RTLD_NOLOAD);
+    if (handle == nullptr)
+        return dlsym (RTLD_DEFAULT, functionName);
+
+    const auto function = dlsym (handle, functionName);
+    dlclose (handle);
+    return function;
+   #endif
+}
+
 #if JUCE_MAC
+void FormulsEngine::setAudioWorkgroup (const juce::AudioWorkgroup& group)
+{
+    {
+        const juce::ScopedLock sl (workgroupLock);
+        workgroup = group;
+    }
+
+    joinSynthWorkersToWorkgroup();
+}
+
 // Puts the synth workers in the audio device's workgroup, so macOS schedules
 // them, and picks the clock speed, for one shared deadline. Without it the
 // split work looks like less work, and the slowest callbacks get slower.
-static void joinSynthWorkersTo (const juce::AudioWorkgroup& group)
+void FormulsEngine::joinSynthWorkersToWorkgroup()
 {
-    struct Shared
-    {
-        juce::CriticalSection lock;
-        juce::AudioWorkgroup group;
-    };
-
-    // Never destroyed: the workers run until the process has gone.
-    static auto* shared = new Shared();
-
-    // In formuls~, which the patch has loaded by now (synth-workers.h).
     using Call = void (*) (void (*) (void*), void*);
-    const auto call = (Call) dlsym (RTLD_DEFAULT, "formuls_synth_workers_call");
+    const auto call = (Call) findInSynth ("formuls_synth_workers_call");
 
     if (call == nullptr)
         return;
 
-    {
-        const juce::ScopedLock sl (shared->lock);
-        shared->group = group;
-    }
-
+    // The workers end when stop() closes the patch, so this engine outlives
+    // them, and so does the code below.
     call ([] (void* context)
     {
-        // Leaves the previous device's group first, if there was one.
+        // Leaves the previous group first, if there was one, and the last one
+        // when the thread ends.
         thread_local juce::WorkgroupToken token;
-        auto& s = *static_cast<Shared*> (context);
-        const juce::ScopedLock sl (s.lock);
-        s.group.join (token);
-    }, shared);
+        auto& engine = *static_cast<FormulsEngine*> (context);
+        const juce::ScopedLock sl (engine.workgroupLock);
+        engine.workgroup.join (token);
+    }, this);
 }
 #endif
 
@@ -308,7 +354,7 @@ void FormulsEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
    #if JUCE_MAC
     if (device != nullptr)
-        joinSynthWorkersTo (device->getWorkgroup());
+        setAudioWorkgroup (device->getWorkgroup());
    #endif
 
     const auto bufferSize = device != nullptr ? device->getCurrentBufferSizeSamples() : 0;

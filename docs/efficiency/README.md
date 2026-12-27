@@ -201,14 +201,18 @@ redirect to a file.
 
 Tooling to reproduce all of it is in `tools/`.
 
-## Synth workers in the Mac and Windows apps (Dec 2026)
+## Synth workers in the apps and plugins (Dec 2026)
 
 The Mac app computes the six synths on two worker threads
 (`src/faust/synth-workers.h`), on Macs with four or more physical cores. The
 synths come out 64 samples (1.3 ms at 48 kHz) later. `FORMULS_SYNTH_THREADS=0`
-in the environment switches it off, another number changes the count. The
-plugins ship the same external but never start the workers: a host may unload
-a plugin while they run.
+in the environment switches it off, another number changes the count.
+
+The plugins do the same, on all platforms, and add the 64 samples to the
+latency they report. They start the workers with a call instead of the
+environment, which belongs to the host. The workers end when the patch closes,
+so none is left when the host unloads the plugin. JUCE passes on the host's
+audio workgroup for AU only; a VST3's workers have the time constraint alone.
 
 The Windows app does the same. Its workers register as "Pro Audio" with the
 system's multimedia scheduler, as JUCE's WASAPI thread does. CI checks on
@@ -216,7 +220,7 @@ Windows that they leave the sound unchanged (`src/tools/synth-workers-probe.cpp`
 how much load they take off has not been measured there.
 
 On the Mac, the workers copy the audio thread's time constraint, and the app
-puts them in the audio device's workgroup (`joinSynthWorkersTo` in `FormulsEngine.cpp`).
+puts them in the audio device's workgroup (`FormulsEngine::setAudioWorkgroup`).
 
 Measure it by where it breaks, not by average time: macOS lowers the clock
 until the work just fits the deadline, so a light load hides the gain. Full
