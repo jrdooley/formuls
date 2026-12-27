@@ -126,6 +126,9 @@ OSC from GUI ──────────────────────�
 libpd ──→ juce::AudioIODeviceCallback ──→ audio output
 ```
 
+### Threads
+Pd runs on the audio thread, except the six `formuls~`: `src/faust/synth-workers.h` computes them on two worker threads, one Pd tick (64 samples) late. On by default in the Mac and Windows apps and the plugins with four or more physical cores, and in formuls-embedded; `FORMULS_SYNTH_THREADS=0` switches them off. The header is compiled into the `formuls~` external, so changing it means rebuilding that external, and `src/tools/synth-workers-probe.cpp` checks that the sound is unchanged. In a plugin nothing may outlive the patch, and the host's environment must not be changed. `docs/efficiency/README.md` has the design, the measurements and a Windows priority trap.
+
 ### Recording
 Record button in the app window, and an **AUDIO RECORD** toggle on the GUI's RESET tab (`/audiorecord`, intercepted in `OscBridge` like `/poweroff`) — the appliance is headless, so the tablet is the only way to record there. Both drive the same `startRecording()`/`finishRecording()`; a take started from the tablet skips the save dialog.
 

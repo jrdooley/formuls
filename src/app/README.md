@@ -97,6 +97,20 @@ On the 29 October 2026 take, with 3 dB of pre-gain to put the peaks back where
 they were before the device clamped them, it engaged in 4% of the take, by a
 mean of 2.1 dB and a worst case of 4.0 dB, for 0.9 dB of RMS loudness.
 
+## The synth workers
+
+The app computes the six synths on two worker threads, on Macs and Windows
+machines with four or more physical cores (`FormulsEngine::start`). They come
+out 64 samples (1.3 ms at 48 kHz) later and are otherwise identical.
+
+* **Off switch**: `FORMULS_SYNTH_THREADS=0`, or another number for more or
+  fewer workers. On Linux the app starts none unless this is set.
+* **Activity Monitor** shows a higher CPU figure with the workers on. On a Mac
+  that is mostly work done on the slower efficiency cores, not extra work.
+
+Design and measurements:
+[`docs/efficiency/README.md`](../../docs/efficiency/README.md#synth-workers-in-the-apps-and-plugins-dec-2026).
+
 ## Recording
 
 The **Record** button sits next to Start/Stop and is enabled only while the

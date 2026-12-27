@@ -232,7 +232,9 @@ stems, so ducking one because another peaked would be wrong.
 
 The plugin reports the latency (`FormulsPluginProcessor::prepareToPlay` calls
 `setLatencySamples`), without which a host would line formuls up 2.67 ms early
-against everything else in the session.
+against everything else in the session. Since December 2026 it adds 64 samples
+for the [synth workers](../efficiency/README.md#synth-workers-in-the-apps-and-plugins-dec-2026)
+when they run: 192 in all.
 
 **It is checked, not asserted.** `src/tools/limiter-probe.cpp` compiles the
 header on its own — no JUCE, no libpd, no audio device — and runs 33 checks: the

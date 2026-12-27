@@ -80,6 +80,12 @@ Sources: `src/plugin/` (processor and editor) plus the app's own
   `processHosted()` renders the patch into the host's buffer in any block
   size (libpd's 64-frame ticks carried across calls). The app's device path
   uses the same `bootPd()` / `render()`.
+- The synths run on two worker threads, on machines with four or more cores
+  (`src/faust/synth-workers.h`; `FORMULS_SYNTH_THREADS=0` in the host's
+  environment switches it off). `startHosted()` starts them after the patch
+  has loaded, and closing the patch ends them.
+- The latency reported to the host is the safety limiter's 128 samples plus,
+  with the workers, one Pd tick of 64: 192 samples, 4 ms at 48 kHz.
 - The GUI server takes the first free port from 9001 to 9020, so the plugin
   can run next to the app or in two hosts at once.
 - A host loads plugins `RTLD_LOCAL`, which would hide libpd's symbols from

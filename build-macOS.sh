@@ -51,8 +51,29 @@ mkdir -p build/pd/externals
 
 # build faust pd externals
 cd "$ROOT/src/faust"
-faust2puredata -vec -lv 0 -vs 4 -clang f_repeater.dsp f_reverb.dsp formuls.dsp
+faust2puredata -vec -lv 0 -vs 4 -clang f_repeater.dsp f_reverb.dsp
 mv *.pd_darwin ../../build/pd/externals
+
+# The synth can run on worker threads (the app starts them; see
+# FormulsEngine::start). synth-workers.h goes into Faust's own puredata.cpp
+# right after the generated class, and takes over its name. faust2puredata
+# cannot use another puredata.cpp, so this does what it does, with the same
+# flags: both architectures on Apple Silicon, the native one on Intel.
+# C++17: see build-linux.sh.
+FAUST_ARCH="$(faust --archdir)/puredata.cpp"
+awk '{ print } /<<includeclass>>/ { print "#include \"synth-workers.h\"" }' "$FAUST_ARCH" > "$ROOT/build/puredata-workers.cpp"
+grep -q '"synth-workers.h"' "$ROOT/build/puredata-workers.cpp" \
+    || { echo "no <<includeclass>> line in $FAUST_ARCH: cannot add the synth workers" >&2; exit 1; }
+faust -i -a "$ROOT/build/puredata-workers.cpp" -vec -lv 0 -vs 4 -clang formuls.dsp -o "$ROOT/build/formuls.cpp"
+if [[ "$(uname -m)" == arm64 ]]; then
+    SYNTH_ARCHS=(-arch arm64 -arch x86_64)
+else
+    SYNTH_ARCHS=(-march=native)
+fi
+c++ $SYNTH_ARCHS -std=c++17 -Ofast -DNEWIO=0 -Dmydsp=formuls_core -DSYNTH_WORKERS_CLASS=formuls \
+    -I. -I"$ROOT/src/libs/libpd/pure-data/src" -bundle -undefined suppress -flat_namespace \
+    -o "$ROOT/build/pd/externals/formuls~.pd_darwin" "$ROOT/build/formuls.cpp"
+codesign --force -s - "$ROOT/build/pd/externals/formuls~.pd_darwin"
 
 # ableton link (abl_link~) pd external
 # Do NOT build this from source on macOS with a current Xcode: the resulting
