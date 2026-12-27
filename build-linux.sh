@@ -121,9 +121,26 @@ if [ -n "$FORMULS_MARCH" ] && [ "$FORMULS_MARCH" != v2 ]; then
     echo "    NOT the portable default -- this build may not run on older CPUs."
 fi
 cd "$ROOT/src/faust"
+
+# The synth can run on worker threads (FORMULS_SYNTH_THREADS=<n> when formuls
+# is started; off by default). synth-workers.h goes into Faust's own
+# puredata.cpp right after the generated class, and takes over its name.
+FAUST_ARCH="$(faust --archdir)/puredata.cpp"
+sed '/<<includeclass>>/a #include "synth-workers.h"' "$FAUST_ARCH" > "$ROOT/build/puredata-workers.cpp"
+grep -q '"synth-workers.h"' "$ROOT/build/puredata-workers.cpp" \
+    || { echo "no <<includeclass>> line in $FAUST_ARCH: cannot add the synth workers" >&2; exit 1; }
+
 for dsp in f_repeater f_reverb formuls; do
-    faust -i -a puredata.cpp -vec -lv 0 -vs 4 "$dsp.dsp" -o "$ROOT/build/$dsp.cpp"
-    ${CXX:-c++} -std=c++14 -Ofast $MARCH -fPIC -shared -DNEWIO=0 -Dmydsp="$dsp" \
+    ARCH_FILE=puredata.cpp
+    NAME_FLAGS="-Dmydsp=$dsp"
+    if [ "$dsp" = formuls ]; then
+        ARCH_FILE="$ROOT/build/puredata-workers.cpp"
+        # C++17: older puredata.cpp files write "mydsp dsp = mydsp();", which in
+        # C++14 needs a copy constructor, and a copied job would not be safe.
+        NAME_FLAGS="-std=c++17 -Dmydsp=formuls_core -DSYNTH_WORKERS_CLASS=formuls -I. -pthread"
+    fi
+    faust -i -a "$ARCH_FILE" -vec -lv 0 -vs 4 "$dsp.dsp" -o "$ROOT/build/$dsp.cpp"
+    ${CXX:-c++} -std=c++14 -Ofast $MARCH -fPIC -shared -DNEWIO=0 $NAME_FLAGS \
         -I"$ROOT/src/libs/libpd/pure-data/src" \
         -o "$ROOT/build/pd/externals/$dsp~.pd_linux" "$ROOT/build/$dsp.cpp"
 done

@@ -22,7 +22,7 @@
 #X msg 447 375 7;
 #X msg 388 206 1;
 #X obj 363 228 f;
-#X obj 381 114 r master-gui-update-throttle;
+#X obj 381 114 r gui-throttle-\$1;
 #X obj 381 144 t b b;
 #X msg 381 164 0;
 #X obj 363 248 sel 1;

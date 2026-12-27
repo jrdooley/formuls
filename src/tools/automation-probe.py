@@ -102,10 +102,12 @@ def build_patch(path, args):
     # and the slower GUI feedback stream.
     pmetro = p.obj(400, 50, f"metro {args.throttle}")
     p.connect(load, 0, pmetro, 0)
-    p.connect(pmetro, 0, p.obj(400, 80, "s master-param-update-throttle"), 0)
+    p.connect(pmetro, 0, p.obj(400, 80, "s 999-param-throttle"), 0)
+    p.connect(pmetro, 0, p.obj(400, 102, "s master-param-update-throttle"), 0)   # before the clocks were staggered
     gmetro = p.obj(600, 50, f"metro {args.gui_throttle}")
     p.connect(load, 0, gmetro, 0)
-    p.connect(gmetro, 0, p.obj(600, 80, "s master-gui-update-throttle"), 0)
+    p.connect(gmetro, 0, p.obj(600, 80, "s 999-gui-throttle"), 0)
+    p.connect(gmetro, 0, p.obj(600, 102, "s master-gui-update-throttle"), 0)   # before the clocks were staggered
 
     auto = p.obj(20, 500, "f.seq.automater 999 999-probe 0 0")
 
