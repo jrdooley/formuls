@@ -26,6 +26,10 @@
       <FILE id="shFE0" name="FormulsEngine.h" compile="0" resource="0" file="../app/Source/FormulsEngine.h"/>
       <FILE id="shFE1" name="FormulsEngine.cpp" compile="1" resource="0"
             file="../app/Source/FormulsEngine.cpp"/>
+      <FILE id="shSA0" name="SpectralAnalyser.h" compile="0" resource="0"
+            file="../app/Source/SpectralAnalyser.h"/>
+      <FILE id="shSA1" name="SpectralAnalyser.cpp" compile="1" resource="0"
+            file="../app/Source/SpectralAnalyser.cpp"/>
       <FILE id="shAR0" name="AudioRecorder.h" compile="0" resource="0" file="../app/Source/AudioRecorder.h"/>
       <FILE id="shAR1" name="AudioRecorder.cpp" compile="1" resource="0"
             file="../app/Source/AudioRecorder.cpp"/>
