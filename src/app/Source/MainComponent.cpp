@@ -782,10 +782,13 @@ void MainComponent::announceUxLogEvent (juce::String marker,
     if (uxLogContains (marker))
         return;   // it landed
 
-    const auto again = [this, marker, makeEvent] (int sends, int ticks)
+    // Made out here, not in the inner lambda's capture list: there MSVC takes
+    // `this` to be the outer lambda, and the Windows build fails.
+    const auto safeThis = juce::Component::SafePointer (this);
+
+    const auto again = [safeThis, marker, makeEvent] (int sends, int ticks)
     {
-        juce::Timer::callAfterDelay (1000, [safeThis = juce::Component::SafePointer (this),
-                                            marker, makeEvent, sends, ticks]
+        juce::Timer::callAfterDelay (1000, [safeThis, marker, makeEvent, sends, ticks]
         {
             if (safeThis != nullptr)
                 safeThis->announceUxLogEvent (marker, makeEvent, sends, ticks);
