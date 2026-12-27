@@ -80,14 +80,21 @@ juce::Result FormulsEngine::start (juce::AudioDeviceManager& deviceManager,
         return juce::Result::fail ("Could not open audio device \""
                                    + outputDeviceName + "\"");
 
-   #if JUCE_MAC
+   #if JUCE_MAC || JUCE_WINDOWS
     // Two workers for the six synths (synth-workers.h reads this when the patch
-    // first loads), if the Mac has the cores for them. Nobody sets environment
-    // variables for a Mac app, so it is on unless FORMULS_SYNTH_THREADS says
+    // first loads), if the machine has the cores for them. Nobody sets
+    // environment variables for a desktop app, so it is on unless FORMULS_SYNTH_THREADS says
     // otherwise (0 = off). Not in startHosted(): a host may unload a plugin,
     // and the workers' code with it, while they are running.
     if (juce::SystemStats::getNumPhysicalCpus() >= 4)
+    {
+       #if JUCE_WINDOWS
+        if (juce::SystemStats::getEnvironmentVariable ("FORMULS_SYNTH_THREADS", {}).isEmpty())
+            _putenv_s ("FORMULS_SYNTH_THREADS", "2");
+       #else
         setenv ("FORMULS_SYNTH_THREADS", "2", 0);
+       #endif
+    }
 
     juce::Logger::writeToLog ("synth workers: " + juce::SystemStats::getEnvironmentVariable (
                                   "FORMULS_SYNTH_THREADS", "0"));

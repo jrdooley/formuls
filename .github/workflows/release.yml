@@ -32,6 +32,8 @@ on:
       - 'src/tools/sign-macos-plugin.sh'
       - 'src/plugin/**'
       - 'src/tools/plugin-probe/**'
+      - 'src/tools/synth-workers-probe.cpp'
+      - 'src/faust/synth-workers.h'
       - '.github/workflows/release.yml'
 
 permissions:
@@ -204,6 +206,16 @@ jobs:
         with:
           name: windows-x64
           path: formuls-*-windows-x64.zip
+
+      # The synths on worker threads must sound the same as without them.
+      - name: Check the synth workers
+        shell: cmd
+        run: |
+          cl /nologo /O2 /EHsc /std:c++17 src\tools\synth-workers-probe.cpp /Fe:probe.exe || exit /b 1
+          set "APP=%CD%\formuls-${{ needs.version.outputs.version }}-windows-x64"
+          probe.exe render "%APP%\libpd.dll" "%APP%\pd" 0 off.raw || exit /b 1
+          probe.exe render "%APP%\libpd.dll" "%APP%\pd" 2 on.raw || exit /b 1
+          probe.exe compare off.raw on.raw || exit /b 1
 
       # The plugin (VST3) reuses the app folder's pd\ and gui\.
       - name: Build the plugin
