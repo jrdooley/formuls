@@ -596,8 +596,10 @@ to bind a local port, so it does not run inside a sandbox that forbids that.
 Checks the synth workers (`src/faust/synth-workers.h`) in a built app's patch.
 It plays the same six-synth passage with and without them and compares the
 two: they must be identical, one tick (64 samples) apart. If they line up
-without the shift, the workers never ran, and that is a failure too. CI runs it
-on Windows. It loads libpd at run time, so there is nothing to link:
+without the shift, the workers never ran, and that is a failure too. It also
+closes the patch and opens it again, to check that the workers end and come
+back with it. `call:2` in place of `2` starts them as the plugins do. CI runs
+both on Windows. It loads libpd at run time, so there is nothing to link:
 
 ```bash
 clang++ -std=c++17 -O2 synth-workers-probe.cpp -o /tmp/probe

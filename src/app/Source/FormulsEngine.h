@@ -202,6 +202,16 @@ public:
         off. Constant while running, so a plugin host can compensate for it. */
     int getLimiterLatencySamples() const noexcept   { return limiter.getLatencySamples(); }
 
+    /** Latency of computing the synths on worker threads, in samples: one Pd
+        tick, or 0 when they are computed in place. Set by startHosted(). */
+    int getSynthLatencySamples() const noexcept   { return synthWorkers > 0 ? pd::PdBase::blockSize() : 0; }
+
+   #if JUCE_MAC
+    /** The workgroup of the audio thread, for the synth workers to join. The
+        app's comes from the device, a plugin's from its host. */
+    void setAudioWorkgroup (const juce::AudioWorkgroup&);
+   #endif
+
     /** Deepest gain reduction the limiter has applied since this was last
         called, in dB (0 if it has not engaged). Reading it clears it. */
     float takeLimiterReductionDb() noexcept         { return limiter.takeMaxReductionDb(); }
@@ -298,6 +308,17 @@ private:
     // Last stage before the device and the recorder. Sized in prepareRender()
     // so the audio callback never allocates. See SafetyLimiter.h.
     SafetyLimiter limiter;
+
+    // The synth workers, in the formuls~ external (src/faust/synth-workers.h).
+    void* findInSynth (const char* functionName) const;
+    juce::File patchFolder;
+    int synthWorkers = 0;   // in a plugin only
+
+   #if JUCE_MAC
+    void joinSynthWorkersToWorkgroup();
+    juce::CriticalSection workgroupLock;
+    juce::AudioWorkgroup workgroup;
+   #endif
 
     bool running = false;
 
