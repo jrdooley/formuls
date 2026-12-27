@@ -200,3 +200,32 @@ piping Pd's console into `head` kills it with SIGPIPE partway through loading, s
 redirect to a file.
 
 Tooling to reproduce all of it is in `tools/`.
+
+## Synth workers in the Mac app (Dec 2026)
+
+The Mac app computes the six synths on two worker threads
+(`src/faust/synth-workers.h`), on Macs with four or more physical cores. The
+synths come out 64 samples (1.3 ms at 48 kHz) later. `FORMULS_SYNTH_THREADS=0`
+in the environment switches it off, another number changes the count. The
+plugins ship the same external but never start the workers: a host may unload
+a plugin while they run.
+
+The workers copy the audio thread's time constraint, and the app puts them in
+the audio device's workgroup (`joinSynthWorkersTo` in `FormulsEngine.cpp`).
+
+Measure it by where it breaks, not by average time: macOS lowers the clock
+until the work just fits the deadline, so a light load hides the gain. Full
+patch in a Core Audio callback on an M5 (512 frames, 10.67 ms), six modulated
+synths, each callback repeating the work N times, 6 s per run:
+
+| load | no workers: late callbacks | 2 workers | 3 workers |
+|---|---|---|---|
+| x5 | 14 of 560 | 0 of 563 | 3 of 561 |
+| x6 | 229 of 229 | 3 of 560 | 6 of 555 |
+| x7 | 249 of 249 | 0 of 563 | 7 of 554 |
+| x9 | 218 of 218 | 1 of 561 | 11 of 552 |
+| x11 | 191 of 191 | 149 of 444 | 115 of 473 |
+
+At x3, two runs each, the 99th percentile was 7.6 to 8.0 ms with real-time
+workers outside the workgroup and 6.0 ms inside it. At x1 the workers lower the
+average but not the slowest callbacks.

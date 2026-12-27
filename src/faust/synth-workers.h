@@ -20,13 +20,14 @@
  *
  * Off by default. FORMULS_SYNTH_THREADS=<n> in the environment starts n
  * workers; without it the synth is computed in place, with no added latency.
+ * The Mac app sets it for itself (FormulsEngine::start); the plugins do not.
  *
  * The Pd thread never waits on work nobody has started: it runs the block
  * itself. Workers take on the scheduling policy and priority of the thread
- * that feeds them (Linux), so real-time audio is not left waiting on an
- * ordinary thread.
+ * that feeds them (on macOS its time constraint), so real-time audio is not
+ * left waiting on an ordinary thread.
  *
- * Included by build-linux.sh into Faust's puredata.cpp, just after the
+ * Included by build-linux.sh and build-macOS.sh into Faust's puredata.cpp, just after the
  * generated class. Compile with
  * -Dmydsp=formuls_core -DSYNTH_WORKERS_CLASS=formuls: the first names the
  * generated class, the second the Pd object. (Not faust's -cn, which renames
@@ -50,6 +51,8 @@
 
 #if defined(__APPLE__)
  #include <dispatch/dispatch.h>
+ #include <mach/mach.h>
+ #include <mach/thread_policy.h>
 #else
  #include <semaphore.h>
 #endif
@@ -124,6 +127,19 @@ public:
     }
 
     int numThreads() const { return (int) workers.size(); }
+
+    // Has every worker call fn (context), soon and once. See
+    // formuls_synth_workers_call.
+    void callOnEach (void (*fn) (void*), void* context)
+    {
+        visitContext.store (context);
+        visit.store (fn);
+        visitNumber.fetch_add (1);
+
+        for (int n = sleeping.load(); n > 0;)
+            if (sleeping.compare_exchange_weak (n, n - 1))
+                wake.post();
+    }
 
     // Null when all slots are taken; the caller then computes in place.
     Job* acquire (dsp* core)
@@ -238,9 +254,16 @@ private:
         pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);
        #endif
         flushDenormals();
+        int visitsMade = 0;
 
         for (;;)
         {
+            if (const int n = visitNumber.load(); n != visitsMade)
+            {
+                visitsMade = n;
+                visit.load() (visitContext.load());
+            }
+
             if (runAny())
                 continue;
 
@@ -278,7 +301,6 @@ private:
     // thread-id comparison, except when the audio thread is a new one.
     void matchPriority()
     {
-       #if defined(__linux__)
         const auto self = pthread_self();
 
         if (feederKnown.load (std::memory_order_relaxed)
@@ -288,6 +310,22 @@ private:
         feeder.store (self);
         feederKnown.store (true);
 
+       #if defined(__APPLE__)
+        // Core Audio's thread has a time constraint ("this much work in every
+        // period"), which pthread_getschedparam does not show.
+        thread_time_constraint_policy_data_t constraint {};
+        mach_msg_type_number_t count = THREAD_TIME_CONSTRAINT_POLICY_COUNT;
+        boolean_t isDefault = FALSE;   // comes back TRUE if the thread has none
+
+        const bool realtime = thread_policy_get (pthread_mach_thread_np (self), THREAD_TIME_CONSTRAINT_POLICY,
+                                                 (thread_policy_t) &constraint, &count, &isDefault) == KERN_SUCCESS
+                              && ! isDefault && constraint.computation > 0;
+
+        if (realtime)
+            for (auto& worker : workers)
+                thread_policy_set (pthread_mach_thread_np (worker), THREAD_TIME_CONSTRAINT_POLICY,
+                                   (thread_policy_t) &constraint, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+       #else
         int policy = SCHED_OTHER;
         sched_param param {};
 
@@ -301,10 +339,11 @@ private:
     std::vector<pthread_t> workers;
     std::atomic<int>       pending { 0 }, sleeping { 0 };
     Semaphore              wake;
-   #if defined(__linux__)
+    std::atomic<void (*) (void*)> visit { nullptr };
+    std::atomic<void*>     visitContext { nullptr };
+    std::atomic<int>       visitNumber { 0 };
     std::atomic<pthread_t> feeder { pthread_t() };
     std::atomic<bool>      feederKnown { false };
-   #endif
 };
 
 /*  A Faust UI that gives the real UI a stand-in for every control. */
@@ -361,6 +400,16 @@ private:
 };
 
 } // namespace synth_workers
+
+// For the app, which finds it with dlsym once the patch has loaded formuls~:
+// each worker calls fn (context) on its own thread. The Mac app uses it to put
+// the workers in the audio device's workgroup, which only the thread itself can
+// do. Both must stay valid for good: nothing says when the last call is made.
+extern "C" __attribute__ ((visibility ("default"), used))
+void formuls_synth_workers_call (void (*fn) (void*), void* context)
+{
+    synth_workers::Pool::get().callOnEach (fn, context);
+}
 
 typedef mydsp SynthCore;   // the class Faust generated
 #undef mydsp
