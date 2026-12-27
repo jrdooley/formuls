@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -56,22 +57,42 @@ static void printHook (const char* s)
 }
 
 #ifdef _WIN32
-// What Windows really gave each thread: ordinary ones have a base priority
-// around 8, real-time audio ones 15 and up.
-static void printThreadPriorities()
+// Which base priorities Windows gives the workers: the threads that are ever
+// above the ordinary range. "Pro Audio" is 24 or so. Windows lowers such a
+// thread for a moment when they leave too little CPU for everything else, so
+// one look is not enough: this counts what many looks find.
+struct WorkerPriorities
 {
-    auto snapshot = CreateToolhelp32Snapshot (TH32CS_SNAPTHREAD, 0);
-    THREADENTRY32 t {};
-    t.dwSize = sizeof (t);
-    std::printf ("thread base priorities:");
+    std::map<DWORD, std::map<long, int>> seen;   // thread, priority, times
 
-    for (auto more = Thread32First (snapshot, &t); more; more = Thread32Next (snapshot, &t))
-        if (t.th32OwnerProcessID == GetCurrentProcessId())
-            std::printf (" %ld%s", t.tpBasePri, t.th32ThreadID == GetCurrentThreadId() ? " (Pd)" : "");
+    void look()
+    {
+        auto snapshot = CreateToolhelp32Snapshot (TH32CS_SNAPTHREAD, 0);
+        THREADENTRY32 t {};
+        t.dwSize = sizeof (t);
 
-    std::printf ("\n");
-    CloseHandle (snapshot);
-}
+        for (auto more = Thread32First (snapshot, &t); more; more = Thread32Next (snapshot, &t))
+            if (t.th32OwnerProcessID == GetCurrentProcessId() && t.th32ThreadID != GetCurrentThreadId())
+                ++seen[t.th32ThreadID][t.tpBasePri];
+
+        CloseHandle (snapshot);
+    }
+
+    void print (const char* when)
+    {
+        for (const auto& [thread, priorities] : seen)
+        {
+            if (priorities.rbegin()->first < 15)
+                continue;
+
+            std::printf ("%s, worker %lu, priority x times seen:", when, thread);
+            for (const auto& [priority, times] : priorities) std::printf (" %ldx%d", priority, times);
+            std::printf ("\n");
+        }
+
+        seen.clear();
+    }
+};
 #endif
 
 static int render (const char* libpdPath, const char* patchFolder, const char* workers, const char* outPath)
@@ -135,6 +156,9 @@ static int render (const char* libpdPath, const char* patchFolder, const char* w
     const int callbacks = (int) (seconds / period);
     bool playing = false;
     auto next = Clock::now();
+   #ifdef _WIN32
+    WorkerPriorities priorities;
+   #endif
 
     for (int n = 0; n < callbacks; ++n)
     {
@@ -170,6 +194,11 @@ static int render (const char* libpdPath, const char* patchFolder, const char* w
 
         if (n * period >= measureFrom)
             times.push_back (std::chrono::duration<double, std::milli> (Clock::now() - start).count());
+
+       #ifdef _WIN32
+        if (n % 10 == 0)
+            priorities.look();
+       #endif
     }
 
     std::fclose (out);
@@ -180,7 +209,18 @@ static int render (const char* libpdPath, const char* patchFolder, const char* w
                  workers, (int) times.size(), period * 1000.0, sum / (double) times.size(),
                  times[times.size() * 99 / 100], times.back());
    #ifdef _WIN32
-    printThreadPriorities();
+    priorities.print ("full load");
+
+    // Again with a pause of three times as long as the work took.
+    for (int n = 0; n < 200; ++n)
+    {
+        const auto start = Clock::now();
+        for (int t = 0; t < ticksPerCallback; ++t) process (1, in, block);
+        priorities.look();
+        std::this_thread::sleep_for (3 * (Clock::now() - start));
+    }
+
+    priorities.print ("quarter load");
    #endif
     std::fflush (stdout);
     return 0;
