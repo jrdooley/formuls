@@ -85,8 +85,11 @@ struct WorkerPriorities
         CloseHandle (snapshot);
     }
 
-    void print (const char* when)
+    // Returns how many workers ever had real-time priority.
+    int print (const char* when)
     {
+        int realtime = 0;
+
         for (const auto& [thread, priorities] : seen)
         {
             if (priorities.rbegin()->first < 15)
@@ -95,9 +98,11 @@ struct WorkerPriorities
             std::printf ("%s, worker %lu, priority x times seen:", when, thread);
             for (const auto& [priority, times] : priorities) std::printf (" %ldx%d", priority, times);
             std::printf ("\n");
+            ++realtime;
         }
 
         seen.clear();
+        return realtime;
     }
 };
 #endif
@@ -294,7 +299,11 @@ static int render (const char* libpdPath, const char* patchFolder, const char* w
         std::this_thread::sleep_for (3 * (Clock::now() - start));
     }
 
-    priorities.print ("quarter load");
+    if (priorities.print ("quarter load") != std::atoi (workers))
+    {
+        std::printf ("FAIL: a worker did not get real-time priority\n");
+        return 1;
+    }
    #endif
 
     // Closing the patch must end the workers, or a plugin would leave them

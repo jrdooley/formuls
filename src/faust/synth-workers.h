@@ -384,15 +384,7 @@ private:
        #if defined(__APPLE__)
         pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);
        #elif defined(_WIN32)
-        // The task and priority of JUCE's WASAPI thread. Only the thread itself
-        // can ask, so this is done here and not in matchPriority.
-        DWORD task = 0;
-        const auto mmcss = AvSetMmThreadCharacteristicsW (L"Pro Audio", &task);
-
-        if (mmcss != nullptr)
-            AvSetMmThreadPriority (mmcss, AVRT_PRIORITY_NORMAL);
-        else
-            SetThreadPriority (GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        const auto mmcss = joinProAudio();
        #endif
         flushDenormals();
         int visitsMade = 0;
@@ -442,6 +434,42 @@ private:
             AvRevertMmThreadCharacteristics (mmcss);
        #endif
     }
+
+   #if defined(_WIN32)
+    // Asks for the task and priority of JUCE's WASAPI thread. Only the thread
+    // itself can ask, so this is not done in matchPriority.
+    //
+    // The first request after Windows has started also starts its scheduler
+    // (MMCSS). Another thread asking at that moment can be told yes, with -1
+    // for a handle and no error, and get nothing. So the workers ask one at a
+    // time, and look at what they got, since others may be asking too.
+    HANDLE joinProAudio()
+    {
+        const std::lock_guard<std::mutex> lock (joining);
+
+        for (int attempt = 0; attempt < 50; ++attempt)
+        {
+            DWORD task = 0;
+            const auto mmcss = AvSetMmThreadCharacteristicsW (L"Pro Audio", &task);
+
+            if (mmcss != nullptr)
+                AvSetMmThreadPriority (mmcss, AVRT_PRIORITY_NORMAL);
+
+            if (GetThreadPriority (GetCurrentThread()) >= THREAD_PRIORITY_TIME_CRITICAL)
+                return mmcss;
+
+            if (mmcss != nullptr)
+                AvRevertMmThreadCharacteristics (mmcss);
+
+            Sleep (10);
+        }
+
+        SetThreadPriority (GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        return nullptr;
+    }
+
+    std::mutex joining;
+   #endif
 
     // Gives the workers the feeding thread's policy and priority. Costs a
     // thread-id comparison, except when the audio thread is a new one. Some
