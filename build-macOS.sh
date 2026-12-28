@@ -11,7 +11,7 @@
 
 set -e
 
-VERSION="0.3.5"
+VERSION="0.3.6"
 # FORMULS_UXLOG=1 ./build-macOS.sh builds the user-study variant: it logs
 # touch interaction to ~/Music/formuls/uxlog/, records the session audio and
 # has Replay mode (see src/tools/uxlog/README.md). It is named, and branded in

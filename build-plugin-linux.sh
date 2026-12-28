@@ -27,7 +27,7 @@
 
 set -euo pipefail
 
-VERSION=0.3.5
+VERSION=0.3.6
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 
 case "$(uname -m)" in
