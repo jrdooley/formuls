@@ -22,7 +22,7 @@
 
 set -e
 
-VERSION="0.3.5"
+VERSION="0.3.6"
 # FORMULS_UXLOG=1 ./build-linux.sh builds the user-study variant: it logs
 # touch interaction to ~/Music/formuls/uxlog/ and has Replay mode (see
 # src/tools/uxlog/README.md), and is named, and branded in the GUI header,
