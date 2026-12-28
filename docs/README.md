@@ -408,6 +408,7 @@ What changed on `main` between 9 and 18 November 2026, and where each is written
 | 24 Dec | **Modulation works from launch.** Chaos, LFO and external mod did nothing on any synth, sequencer or freezer control until that control had been moved once: the automater's record-pause gate starts shut and only a GUI value opened it. Switching modulation on now opens it too | branch `modulation-at-launch` | the comment in `f.seq.automater.pd`, `RECORD_GUI_UPDATE_PAUSE` |
 | 27 Dec | **The six synths run on worker threads**, one tick (1.3 ms) later and otherwise identical, and the audio thread is real-time on Linux. On by default in the Mac and Windows apps, the plugins (which now report 192 samples of latency) and formuls-embedded | PRs #77 (Linux), #80 (Mac), #81 (Windows), #82 (plugins); formuls-embedded PRs #18 and #20 | [`efficiency/README.md`](efficiency/README.md) "Synth workers", [`plugin/README.md`](plugin/README.md) |
 | 27 Dec | **Fewer slow callbacks**: the 427 automaters shared one 10 ms and one 40 ms clock, now staggered by synth, and the freezer's FFTs run only while it is in use and no longer land on neighbouring ticks | PR #77 | the commit messages |
+| 28 Dec | **Version 0.3.6** (bump in 12 files); the README covers Windows, Linux and the plugins | branch `release-0.3.6` | [`ai-action-summary`](ai-action-summary/ai-action-summary.md) |
 
 ---
 
