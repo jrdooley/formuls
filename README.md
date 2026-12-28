@@ -12,16 +12,34 @@ This software uses [JUCE](https://juce.com/), [libpd](https://github.com/libpd/l
 - 6 x polyphonic 2 operator FM synthesisers, each with integrated audio effects and generative polyrhythmic sequencer.
 - Touchscreen interface accessed via a web browser on an iPad/Android device.
 - Record and automate gestural interactions with parameters.
-- Modulate parameters with LFOs, 'chaos', and audio signals from other synth instances.
+- Modulate parameters, including the tempo, with LFOs, 'chaos', and audio signals from other synth instances.
 - Master bus effects including reverb, rolling spectral freezer and repeater effect.
 - Microtonal scale tuning.
 - Ableton Link integration.
+- Runs as an app or as a plugin in your DAW.
+- Can spread its synths over several processor cores.
 
 ![alt text](https://github.com/jrdooley/formuls/blob/main/formuls_image_2.png)
 
 ***
 ### Running the app
-Currently, there are only Apple Silicon builds for *formuls* and this has only been tested on an M1 processor—YMMV!
+Download the [latest release](https://github.com/jrdooley/formuls/releases/latest):
+
+| your computer | app | plugins |
+| --- | --- | --- |
+| Mac with Apple Silicon | `macOS-arm64.zip` | VST3 and Audio Unit: `macOS-arm64-plugins.zip` |
+| Windows, 64-bit | `windows-x64.zip` | VST3: `windows-x64-plugins.zip` |
+| Linux, x64 | `linux-x64.tar.gz` | VST3 and LV2: `linux-x64-plugins.tar.gz` |
+
+The Mac downloads are signed and notarised, so they open without a warning. The Windows ones are not signed, so Windows may warn you the first time. *formuls* is developed and played on Apple Silicon Macs and on a small Linux PC. The Windows version is built and checked automatically but has had little use on real computers—YMMV! There is no build for Intel Macs.
+
+To install a plugin, unzip it, copy it to your plugin folder and rescan in your DAW:
+
+- **Mac:** `~/Library/Audio/Plug-Ins/VST3` for `formuls.vst3`, `~/Library/Audio/Plug-Ins/Components` for `formuls.component`
+- **Windows:** `%LOCALAPPDATA%\Programs\Common\VST3`
+- **Linux:** `~/.vst3` or `~/.lv2`
+
+The plugin's window shows the web address of its control GUI. There is more in [formuls as a plugin](docs/plugin/README.md).
 
 To run formuls:
 - Launch the formuls app.
