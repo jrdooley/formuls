@@ -1433,3 +1433,64 @@ sidebands gave a ring-modulation effect.
 - **Open:** CPU on the N97 is unmeasured (6.2 → 17.5 ns/sample per instance on
   a Mac). Chords, odd FM ratios and `oscsliderange` glides are not period-locked.
 - Write-up and harness: [`docs/pitchshift/`](../pitchshift/README.md).
+
+## 19–28 December 2026 — modulation, synth workers, and the 0.3.6 release
+
+Everything merged after 0.3.5: PRs #66 to #83, then the version bump. The
+pitch shifter has its own section above.
+
+- **Modulation (#73 to #76).** BPM takes chaos, LFO and external mod. The
+  freezer's level, repeater send and feedback follow theirs; the level slider
+  never had, because the GUI and Pd used different names. LFO rate and depth on
+  the freezer were curved twice, so **LFOs set by ear there now run
+  differently**. Modulation works before a control is first moved: the
+  automater's record-pause gate started shut, and only a GUI value opened it.
+- **Resets (#72, #75).** FX ROUTING bypasses were reset on screen but not in the
+  sound: `fxorder` went to a name nothing receives.
+- **Sound (#69 to #71).** Saturation drive 2 with make-up gain. The limiter and
+  widener in `ffx.lib` changed too, but `formuls.dsp` uses neither.
+- **Synth workers (#77, #80 to #82).** The six synths run on two worker threads,
+  64 samples later and otherwise identical. Mechanism, measurements and traps:
+  [`efficiency/README.md`](../efficiency/README.md), "Synth workers in the apps
+  and plugins".
+- **Smoother callbacks (#77).** The 427 automaters no longer share two clocks,
+  and the freezer's FFTs run only while it is in use.
+- **INSTALL button (#66)**, on the appliance's live USB stick only.
+- **How the repositories fit together.** Shared work starts in this repository's
+  `main` and only travels down, to the branches and images built on it. Fix a
+  shared bug here, not further down. formuls-embedded's `scripts/cascade.sh`
+  opens the pull requests and `docs/structure.md` there explains it.
+- **README** covers Windows, Linux and the plugins; it still said Apple Silicon
+  only.
+
+### Start-up pause on the appliance: cause found, fix not in 0.3.6
+
+Started from a USB 2 stick, the first audio callback on the G5 took 3.3 s, and
+6.4 s on the next boot. Linux reads a program from disk as each part is first
+used. A worker then waits for the disk inside a callback, and the audio thread
+**spins** in `Pool::finish()` until the worker is done.
+
+In an emulator with one disk read per second, the longest pause was 18 to 21 s,
+and a worker had waited for the disk in every run. A helper thread that loads
+the program files first, with a wait of about 5 s at the most, brought it to 4.2
+to 4.7 s. At ten reads per second it did not help (1.7 to 1.9 s without, 2.2 to
+2.8 s with), and starts on the slowed disks took 5 to 17 s longer, which the
+loading only partly explains. James decided to leave it out and keep the work.
+
+Two wrong turns:
+
+- The cause was first named, then ruled out by a test that limited the disk's
+  *speed*. What matters is how long each read takes. The kernel's "RT throttling
+  activated" at each pause brought it back.
+- `mlockall` fixed the pause but cannot be interrupted: on the slowest disk it
+  held the start up for 4 min 46 s.
+
+On the same stick formuls once did not start at all. That was formuls-embedded:
+its display unit gave up after 30 s, and systemd does not retry a unit whose
+requirement failed. Fixed there (PR #22).
+
+### Not done
+
+- The plugins in a real DAW.
+- The Windows app on a real PC with a sound card.
+- The display fix on the G5.
