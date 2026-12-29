@@ -1512,7 +1512,8 @@ published on 29 December 2026.
 - **Appliance image.** formuls-embedded PR #23 pins `upstream/formuls` at
   `3497322`. Image `formuls-20261228-x86_64.img` (sha256 `0d946d4e…4e5431`)
   passed its checks in QEMU: right commit, no failed units, page served, clean
-  stop. It isn't attached to the GitHub release.
+  stop. It isn't attached to the GitHub release. James ran it on the G5 on
+  29 December 2026 and it passed.
 
 ### Not done
 
@@ -1520,4 +1521,3 @@ published on 29 December 2026.
 - The Windows app on a real PC with a sound card.
 - The Mac builds on a Mac that didn't build them. The build Mac has Gatekeeper
   turned off, so it can't show a warning.
-- The 0.3.6 image, with the display fix, on the G5.
