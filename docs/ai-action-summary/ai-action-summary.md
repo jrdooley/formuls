@@ -1489,8 +1489,35 @@ On the same stick formuls once did not start at all. That was formuls-embedded:
 its display unit gave up after 30 s, and systemd does not retry a unit whose
 requirement failed. Fixed there (PR #22).
 
+### The release
+
+[formuls 0.3.6](https://github.com/jrdooley/formuls/releases/tag/v0.3.6) was
+published on 29 December 2026.
+
+- **Version bump.** PR #85 (merge `3497322`), which is also the tag `v0.3.6`. CI
+  passed on all platforms and drafted the release with six archives.
+- **Signed Mac builds.** The app and plugins were built, signed and notarised
+  locally from the same files, and replaced CI's `-unsigned` zips. After
+  publishing, all six archives were downloaded without signing in and matched
+  their checksums. James tested the Mac app and plugins by hand first.
+- **Notarising needs the Mac unlocked.** With the screen locked, `notarytool`
+  says "No Keychain password item found for profile", as if the login had never
+  been stored. `codesign` still works, so the build only fails at the upload.
+- **Mac jobs that never start.** Twice, GitHub had no Mac runner and cancelled
+  the job after 15 minutes with no steps run. Rerunning that one job was enough.
+- **First cascade.** 0.3.6 was the first release to travel down with
+  `scripts/cascade.sh`. Every version bump will conflict there, because the
+  version number sits next to lines that only the lower branches have. Merge
+  those by hand, then check that the branch's own changes are the same as before.
+- **Appliance image.** formuls-embedded PR #23 pins `upstream/formuls` at
+  `3497322`. Image `formuls-20261228-x86_64.img` (sha256 `0d946d4e…4e5431`)
+  passed its checks in QEMU: right commit, no failed units, page served, clean
+  stop. It isn't attached to the GitHub release. James ran it on the G5 on
+  29 December 2026 and it passed.
+
 ### Not done
 
-- The plugins in a real DAW.
+- The Linux and Windows plugins in a real DAW.
 - The Windows app on a real PC with a sound card.
-- The display fix on the G5.
+- The Mac builds on a Mac that didn't build them. The build Mac has Gatekeeper
+  turned off, so it can't show a warning.
